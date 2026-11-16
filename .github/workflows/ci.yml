@@ -104,8 +104,14 @@ jobs:
       - name: Run cross-language planner parity fixtures
         run: python3 scripts/test_planner_parity.py
 
+      - name: Run generated planner property parity
+        run: python3 scripts/test_generated_planner_parity.py
+
       - name: Run seeded episode replay parity
         run: python3 scripts/test_episode_replay.py
+
+      - name: Smoke-test cross-language planner benchmarks
+        run: python3 scripts/test_planner_benchmarks.py
 
       - name: Run ESLint
         working-directory: ui

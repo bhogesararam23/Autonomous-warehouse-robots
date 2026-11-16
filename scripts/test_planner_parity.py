@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 from pathlib import Path
@@ -61,13 +62,13 @@ def run_python_cases(cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return results
 
 
-def run_typescript_cases() -> list[dict[str, Any]]:
+def run_typescript_cases(fixture_path: Path = FIXTURE_PATH) -> list[dict[str, Any]]:
     if not TSX.is_file():
         raise RuntimeError(
             f"TypeScript test runner is missing: {TSX}; install UI dependencies first"
         )
     completed = subprocess.run(
-        [str(TSX), str(TS_RUNNER), str(FIXTURE_PATH)],
+        [str(TSX), str(TS_RUNNER), str(fixture_path)],
         cwd=ROOT / "ui",
         check=True,
         capture_output=True,
@@ -139,14 +140,17 @@ def validate_success_path(case: dict[str, Any], result: dict[str, Any], engine: 
 
 
 def main() -> int:
-    cases = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))["cases"]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fixtures", type=Path, default=FIXTURE_PATH)
+    fixture_path = parser.parse_args().fixtures
+    cases = json.loads(fixture_path.read_text(encoding="utf-8"))["cases"]
     python_first = run_python_cases(cases)
     python_second = run_python_cases(cases)
     if python_first != python_second:
         raise AssertionError("Python planner output changed across identical runs")
 
-    ts_first = run_typescript_cases()
-    ts_second = run_typescript_cases()
+    ts_first = run_typescript_cases(fixture_path)
+    ts_second = run_typescript_cases(fixture_path)
     if ts_first != ts_second:
         raise AssertionError("TypeScript planner output changed across identical runs")
 

@@ -1,0 +1,25 @@
+{
+  "benchmarkVersion": 1,
+  "cases": [
+    {
+      "id": "standard",
+      "kind": "catalogScenario",
+      "scenarioId": "standard"
+    },
+    {
+      "id": "large-64x40",
+      "kind": "customGrid",
+      "gridWidth": 64,
+      "gridHeight": 40,
+      "maxPlanningTime": 512,
+      "start": { "x": 0, "y": 0 },
+      "goal": { "x": 63, "y": 39 },
+      "staticWalls": [
+        { "x": 15, "openingY": 5 },
+        { "x": 31, "openingY": 19 },
+        { "x": 47, "openingY": 33 }
+      ],
+      "movingObstacles": []
+    }
+  ]
+}
