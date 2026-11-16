@@ -203,6 +203,43 @@ class ScenarioContractTest(unittest.TestCase):
 
         self.assert_invalid(edge_swap_movers, "head-on edge swap")
 
+    def test_periodic_mover_conflicts_respect_compatible_route_phases(self):
+        def add_delayed_coprime_collision(catalog):
+            catalog["scenarios"][0]["movingObstacles"] = [
+                {
+                    "name": "two-cycle",
+                    "route": [{"x": 10, "y": 0}, {"x": 10, "y": 1}],
+                },
+                {
+                    "name": "three-cycle",
+                    "route": [
+                        {"x": 10, "y": 1},
+                        {"x": 10, "y": 0},
+                        {"x": 10, "y": 1},
+                    ],
+                },
+            ]
+
+        self.assert_invalid(add_delayed_coprime_collision, "occupying the same cell")
+
+        catalog = copy.deepcopy(self.catalog)
+        catalog["scenarios"][0]["movingObstacles"] = [
+            {
+                "name": "two-cycle",
+                "route": [{"x": 10, "y": 1}, {"x": 11, "y": 1}],
+            },
+            {
+                "name": "four-cycle",
+                "route": [
+                    {"x": 9, "y": 1},
+                    {"x": 10, "y": 1},
+                    {"x": 10, "y": 0},
+                    {"x": 9, "y": 0},
+                ],
+            },
+        ]
+        validate_scenario_catalog(catalog)
+
     def test_discontinuous_moving_route_and_extra_fields_are_rejected(self):
         def make_route_jump(catalog):
             catalog["scenarios"][0]["movingObstacles"][0]["route"] = [
