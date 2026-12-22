@@ -2,6 +2,18 @@
 
 A browser demo and Python command-line simulator for time-aware warehouse path planning. The simulated robot navigates around fixed shelves and predictable moving obstacles; this project is an educational simulation and does not connect to or control physical robots.
 
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [Project overview](docs/PROJECT_OVERVIEW.md) | How every simulation works, the repository map, and test commands. Start here. |
+| [Project status](docs/PROJECT_STATUS.md) | What has been verified, known issues, and next steps |
+| [Husky A300 simulation](docs/HUSKY_A300_SIMULATION.md) | Single-robot Nav2 setup and planner parameters |
+| [Open-RMF fleet](docs/OPEN_RMF_A300_FLEET.md) | Two-robot fleet design, setup, and limits ([sources](docs/OPEN_RMF_A300_FLEET_SOURCES.md)) |
+| [Live simulation workflow](docs/LIVE_SIMULATION_CI.md) | Running the Gazebo tests on GitHub Actions |
+| [Planner benchmarks](docs/PLANNER_BENCHMARKS.md) | Grid planner timing baselines |
+| [Roadmap](docs/INDUSTRY_ARCHITECTURE_ROADMAP.md) | Long-term architecture and phases |
+
 ## Requirements
 
 - **Web UI:** Node.js 20.19+ or 22.12+, with npm.

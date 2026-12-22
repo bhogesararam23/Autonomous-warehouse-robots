@@ -21,6 +21,8 @@ The stale-status case first observes both simulated robots, then the smoke-test 
 
 All four fault cases run only when `fault-injection` is selected. The workflow requires each expected detection and recovery assertion to pass and includes the fault metadata and result JSON in the usual downloadable artifact.
 
+As of 22 December 2026, the unavailable-Nav2 case has not yet been run live, and the blocked-aisle case passes with very little final-pose margin. See [`PROJECT_STATUS.md`](PROJECT_STATUS.md) for recorded results.
+
 ## Results and artifacts
 
 A run is green only when dependency installation, the workspace build/asset checks, and every requested simulation regression complete successfully. A failed or timed-out suite remains a failure; it is never reported as a pass merely because the other selected suite succeeded.
