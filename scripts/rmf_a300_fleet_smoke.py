@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 import rclpy
+from action_msgs.msg import GoalStatus, GoalStatusArray
+from action_msgs.srv import CancelGoal
 from builtin_interfaces.msg import Time as RosTime
 from rmf_fleet_msgs.msg import FleetState, MutexGroupStates
 from rmf_task_msgs.msg import ApiRequest, ApiResponse, DispatchState, DispatchStates
@@ -891,6 +893,134 @@ class FleetSmokeNode(Node):
             },
         }
 
+    def run_nav2_goal_failure_regression(self, timeout: float) -> dict[str, Any]:
+        """Cancel a real Nav2 goal behind RMF's back and require RMF to recover."""
+        goal = "goal_east"
+        goal_x, goal_y = GOAL_POSES[goal]
+        request_id = self.dispatch_goal_tasks(goals=(goal,))[goal]
+        robot = str(self.dispatch_state_for_request(request_id)["expected_robot_name"])
+        start_x, start_y = STARTS[robot]
+
+        goal_statuses: dict[str, int] = {}
+
+        def on_goal_statuses(message: GoalStatusArray) -> None:
+            for status in message.status_list:
+                goal_id = bytes(status.goal_info.goal_id.uuid).hex()
+                goal_statuses[goal_id] = int(status.status)
+
+        action = f"/{robot}/navigate_to_pose/_action"
+        self.create_subscription(
+            GoalStatusArray,
+            f"{action}/status",
+            on_goal_statuses,
+            QoSProfile(
+                depth=10,
+                reliability=QoSReliabilityPolicy.RELIABLE,
+                durability=QoSDurabilityPolicy.TRANSIENT_LOCAL,
+            ),
+        )
+        cancel_client = self.create_client(CancelGoal, f"{action}/cancel_goal")
+
+        def pose() -> tuple[float, float, float]:
+            location = self.fleet_states[robot].location
+            return float(location.x), float(location.y), float(location.yaw)
+
+        def task_id() -> str:
+            return str(self.fleet_states[robot].task_id).strip()
+
+        def goal_error() -> float:
+            x, y, _ = pose()
+            return math.hypot(x - goal_x, y - goal_y)
+
+        self.spin_until(
+            f"{robot} to be driving its RMF task on an active Nav2 goal",
+            lambda: bool(task_id())
+            and math.hypot(pose()[0] - start_x, pose()[1] - start_y) >= 0.15
+            and GoalStatus.STATUS_EXECUTING in goal_statuses.values(),
+            120.0,
+            require_fresh_status=True,
+        )
+        active_task_id = task_id()
+        # A zero goal ID and stamp asks the action server to cancel every goal.
+        self.spin_until("the Nav2 cancel service", cancel_client.service_is_ready, 10.0)
+        cancellation = cancel_client.call_async(CancelGoal.Request())
+        self.spin_until("Nav2 to answer the cancellation", cancellation.done, 10.0)
+        canceled = {
+            bytes(info.goal_id.uuid).hex() for info in cancellation.result().goals_canceling
+        }
+        if not canceled:
+            raise FleetSmokeError("Nav2 had no active goal to cancel")
+        self.spin_until(
+            "Nav2 to report the goal canceled",
+            lambda: all(
+                goal_statuses.get(goal_id) == GoalStatus.STATUS_CANCELED
+                for goal_id in canceled
+            ),
+            20.0,
+        )
+        error_after_cancel = goal_error()
+        if error_after_cancel <= 2.0 * GOAL_XY_TOLERANCE_M:
+            raise FleetSmokeError(
+                f"{robot} was already {error_after_cancel:.3f}m from its goal when Nav2 "
+                "stopped, so this run cannot show whether RMF recovered"
+            )
+        self.get_logger().info(
+            f"Canceled the Nav2 goal of {robot} with {error_after_cancel:.2f} m left to drive"
+        )
+        earlier_goals = set(goal_statuses)
+
+        def task_finished_at_goal() -> bool:
+            if task_id() == active_task_id or int(self.fleet_states[robot].mode.mode) != 0:
+                return False
+            yaw_error = _angle_error(pose()[2], GOAL_YAWS[robot])
+            if goal_error() > GOAL_XY_TOLERANCE_M or yaw_error > GOAL_YAW_TOLERANCE_RAD:
+                raise FleetSmokeError(
+                    f"RMF ended task {active_task_id} with {robot} {goal_error():.3f}m and "
+                    f"{yaw_error:.3f}rad from its goal: the failed Nav2 goal was "
+                    "reported as finished"
+                )
+            return True
+
+        self.spin_until(
+            f"RMF to recover from the failed Nav2 goal and finish {goal} on {robot}",
+            task_finished_at_goal,
+            timeout,
+            require_fresh_status=True,
+        )
+        for _ in range(10):
+            rclpy.spin_once(self, timeout_sec=0.1)
+        retried = sorted(
+            goal_id
+            for goal_id, status in goal_statuses.items()
+            if goal_id not in earlier_goals and status == GoalStatus.STATUS_SUCCEEDED
+        )
+        if not retried:
+            raise FleetSmokeError(f"No later Nav2 goal succeeded: {goal_statuses}")
+        if self.contact_hits:
+            raise FleetSmokeError(
+                "Non-floor Gazebo contact observed during the Nav2-goal-failure test: "
+                + json.dumps(self.contact_hits[:6])
+            )
+        return {
+            "status": "passed",
+            "simulation": "Gazebo Harmonic headless; Clearpath Husky A300 warehouse world",
+            "fault_injection": {
+                "scenario": "nav2-goal-failure",
+                "injection_boundary": "the smoke test cancels the active goal through the real Nav2 action server, without telling the adapter or RMF",
+                "robot": robot,
+                "goal": goal,
+                "rmf_task_id": active_task_id,
+                "canceled_nav2_goals": sorted(canceled),
+                "goal_xy_error_after_cancel_m": error_after_cancel,
+                "succeeded_nav2_goals_after_cancel": retried,
+                "final_pose_rmf": list(pose()),
+                "final_goal_xy_error_m": goal_error(),
+                "non_floor_contacts": self.contact_hits,
+                "result": "RMF kept the task open after the Nav2 goal failed, replanned from the robot's real pose, and finished the task at its goal",
+                "limitation": "This covers one goal that fails once. It does not cover a goal that can never be reached, and is not a safety test.",
+            },
+        }
+
     def snapshot(self, request_ids: dict[str, str], start_poses: dict[str, list[float]]) -> dict[str, Any]:
         goals = {}
         for goal in GOAL_NAMES:
@@ -1046,7 +1176,13 @@ def main() -> int:
     parser.add_argument("--status-fault-timeout", type=float, default=35.0)
     parser.add_argument(
         "--fault-injection",
-        choices=("none", "stale-status", "stale-tf", "nav2-unavailable"),
+        choices=(
+            "none",
+            "stale-status",
+            "stale-tf",
+            "nav2-unavailable",
+            "nav2-goal-failure",
+        ),
         default="none",
     )
     parser.add_argument("--result-file", type=Path, required=True)
@@ -1181,6 +1317,24 @@ def main() -> int:
             print(json.dumps(fault_result, indent=2))
             print(
                 "PASS: Nav2 unavailability disabled task intake and recovery restored it. "
+                f"Evidence: {args.result_file}"
+            )
+            return 0
+        if args.fault_injection == "nav2-goal-failure":
+            node.check_initial_map_routes(start_poses)
+            if node.contact_hits:
+                raise FleetSmokeError(
+                    "Non-floor contact observed before the Nav2 goal failure: "
+                    + json.dumps(node.contact_hits[:4])
+                )
+            fault_result = node.run_nav2_goal_failure_regression(args.timeout)
+            args.result_file.parent.mkdir(parents=True, exist_ok=True)
+            args.result_file.write_text(
+                json.dumps(fault_result, indent=2) + "\n", encoding="utf-8"
+            )
+            print(json.dumps(fault_result, indent=2))
+            print(
+                "PASS: RMF replanned after a failed Nav2 goal and finished at the goal. "
                 f"Evidence: {args.result_file}"
             )
             return 0

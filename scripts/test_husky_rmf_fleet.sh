@@ -34,6 +34,9 @@ case "${HUSKY_RMF_FLEET_FAULT:-none}" in
     smoke_fault_args=(--fault-injection nav2-unavailable)
     export HUSKY_RMF_FLEET_ENABLE_TEST_FAULTS=1
     ;;
+  nav2-goal-failure)
+    smoke_fault_args=(--fault-injection nav2-goal-failure)
+    ;;
   *)
     echo "Unsupported HUSKY_RMF_FLEET_FAULT: ${HUSKY_RMF_FLEET_FAULT}" >&2
     exit 2
@@ -257,6 +260,8 @@ elif [[ "${HUSKY_RMF_FLEET_FAULT:-none}" == stale-tf ]]; then
   echo "PASS: stale TF disabled RMF task intake and recovery restored the gate."
 elif [[ "${HUSKY_RMF_FLEET_FAULT:-none}" == nav2-unavailable ]]; then
   echo "PASS: unavailable Nav2 readiness disabled RMF task intake and recovery restored the gate."
+elif [[ "${HUSKY_RMF_FLEET_FAULT:-none}" == nav2-goal-failure ]]; then
+  echo "PASS: RMF replanned after a failed Nav2 goal and finished the task at its goal."
 else
   echo "PASS: Open-RMF dispatched both simulated A300s through the shared schedule."
 fi
