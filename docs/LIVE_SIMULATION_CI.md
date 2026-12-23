@@ -24,7 +24,7 @@ The failed-Nav2-goal case cancels a robot's active goal through the real Nav2 ac
 
 All five fault cases run when `fault-injection` is selected. The workflow requires each expected detection and recovery assertion to pass and includes the fault metadata and result JSON in the usual downloadable artifact.
 
-As of 22 December 2026, the unavailable-Nav2 case has not yet been run live, and the blocked-aisle case passes with very little final-pose margin. See [`PROJECT_STATUS.md`](PROJECT_STATUS.md) for recorded results.
+As of 23 December 2026, all five cases have passed live, but the blocked-aisle and unavailable-Nav2 cases can fail on slow hosted runners. See [`PROJECT_STATUS.md`](PROJECT_STATUS.md) for recorded results.
 
 ## Results and artifacts
 
