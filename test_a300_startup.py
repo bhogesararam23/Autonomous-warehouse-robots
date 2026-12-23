@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -10,11 +11,20 @@ from pathlib import Path
 
 
 HELPER = Path(__file__).resolve().parent / "scripts" / "a300_startup.sh"
+sys.path.insert(0, str(HELPER.parent))
+
+from activate_slam import ensure_active  # noqa: E402
 
 # States live in one file per controller. The spawner makes its controllers
 # active unless SPAWNER_BROKEN is set, and records how it was called.
 FAKE_ROS2 = r"""#!/usr/bin/env bash
 if [[ "$1 $2" == "control list_controllers" ]]; then
+  if [[ -e "$FAKE_DIR/states/hang_once" ]]; then
+    rm "$FAKE_DIR/states/hang_once"
+    trap '' TERM
+    /bin/sleep 60 >/dev/null 2>&1 &
+    while kill -0 $! 2>/dev/null; do wait; done
+  fi
   for file in "$FAKE_DIR"/states/*; do
     [[ -e "$file" ]] && printf '\033[92m%s\033[0m some/Type  %s\n' "$(basename "$file")" "$(cat "$file")"
   done
@@ -27,23 +37,12 @@ elif [[ "$1 $2 $3" == "run controller_manager spawner" ]]; then
         echo active >"$FAKE_DIR/states/$argument" ;;
     esac
   done
-elif [[ "$1 $2 $3" == "lifecycle get /a300_00000/slam_toolbox" ]]; then
-  if [[ -e "$FAKE_DIR/states/hang_once" ]]; then
-    rm "$FAKE_DIR/states/hang_once"
-    trap '' TERM
-    /bin/sleep 45 >/dev/null 2>&1 & wait
-    while kill -0 $! 2>/dev/null; do wait; done
-  fi
-  cat "$FAKE_DIR/states/slam" 2>/dev/null
-elif [[ "$1 $2 $3 $4" == "lifecycle set /a300_00000/slam_toolbox activate" ]]; then
-  echo "$*" >>"$FAKE_DIR/spawner_calls"
-  [[ -n "${SPAWNER_BROKEN:-}" ]] || echo "active [3]" >"$FAKE_DIR/states/slam"
 fi
 """
 
 
 class StartupHelperCase(unittest.TestCase):
-    def run_helper(self, states, broken=False, limit=30, function="ensure_controllers_active"):
+    def run_helper(self, states, broken=False, limit=30):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "states").mkdir()
@@ -66,7 +65,7 @@ class StartupHelperCase(unittest.TestCase):
                 environment["SPAWNER_BROKEN"] = "1"
             result = subprocess.run(
                 ["bash", "-c", f"set -eo pipefail; source '{HELPER}'; "
-                 f"{function} a300_00000 $$"],
+                 "ensure_controllers_active a300_00000 $$"],
                 env=environment, capture_output=True, text=True, timeout=60,
             )
             calls = root / "spawner_calls"
@@ -100,28 +99,64 @@ class ControllerStartupTest(StartupHelperCase):
         self.assertIn("Timed out", result.stderr)
 
 
-class SlamStartupTest(StartupHelperCase):
-    def run_slam(self, state, **options):
-        return self.run_helper({"slam": state}, function="ensure_slam_active", **options)
+class FakeSlam:
+    """Stand-in SLAM node on a clock that advances one second per check."""
 
+    def __init__(self, replies, activates=True):
+        self.replies = list(replies)
+        self.activates = activates
+        self.activations = 0
+        self.now = 0.0
+
+    def get_state(self):
+        self.now += 1.0
+        return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+
+    def activate(self):
+        self.activations += 1
+        if self.activates:
+            self.replies = ["active"]
+
+    def run(self, limit=180.0, alive=lambda: True):
+        return ensure_active(
+            self.get_state, self.activate, alive, limit, clock=lambda: self.now
+        )
+
+
+class SlamStartupTest(unittest.TestCase):
     def test_active_slam_is_left_alone(self):
-        result, calls = self.run_slam("active [3]")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls, [])
+        slam = FakeSlam(["active"])
+        self.assertEqual(slam.run(), "active")
+        self.assertEqual(slam.activations, 0)
+
+    def test_slam_gets_time_to_finish_its_own_startup(self):
+        slam = FakeSlam([None, "unconfigured", "inactive", "inactive", "active"])
+        self.assertEqual(slam.run(), "active")
+        self.assertEqual(slam.activations, 0)
 
     def test_slam_stuck_inactive_is_activated(self):
-        result, calls = self.run_slam("inactive [2]")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls, ["lifecycle set /a300_00000/slam_toolbox activate"])
+        slam = FakeSlam(["inactive"])
+        self.assertEqual(slam.run(), "active")
+        self.assertEqual(slam.activations, 1)
+
+    def test_lost_replies_do_not_hide_a_stuck_slam(self):
+        slam = FakeSlam(["inactive"] + [None, None, None, "inactive"] * 10)
+        self.assertEqual(slam.run(), "active")
+        self.assertEqual(slam.activations, 1)
 
     def test_slam_that_never_activates_fails_the_run(self):
-        result, _ = self.run_slam("inactive [2]", broken=True, limit=2)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Timed out", result.stderr)
+        slam = FakeSlam(["inactive"], activates=False)
+        self.assertEqual(slam.run(limit=60.0), "timeout")
+        self.assertGreater(slam.activations, 1)
 
-    def test_single_robot_runner_recovers_slam(self):
-        runner = HELPER.parent / "test_husky_nav2_e2e.sh"
-        self.assertIn('ensure_slam_active a300_00000 "$sim_pid"', runner.read_text())
+    def test_stopped_launch_fails_at_once(self):
+        slam = FakeSlam([None])
+        self.assertEqual(slam.run(alive=lambda: False), "stopped")
+        self.assertLess(slam.now, 3)
+
+    def test_both_runners_recover_slam(self):
+        for name in ("test_husky_nav2_e2e.sh", "test_husky_rmf_fleet.sh"):
+            self.assertIn("ensure_slam_active a300_00000", (HELPER.parent / name).read_text())
 
 
 class StuckCommandTest(StartupHelperCase):
@@ -130,10 +165,14 @@ class StuckCommandTest(StartupHelperCase):
     def test_stuck_command_is_killed_and_retried(self):
         started = time.monotonic()
         result, _ = self.run_helper(
-            {"slam": "active [3]", "hang_once": ""}, function="ensure_slam_active"
+            {
+                "joint_state_broadcaster": "active",
+                "platform_velocity_controller": "active",
+                "hang_once": "",
+            }
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertLess(time.monotonic() - started, 25)
+        self.assertLess(time.monotonic() - started, 40)
 
     def test_every_time_limit_has_a_forced_stop(self):
         for name in ("a300_startup.sh", "test_husky_nav2_e2e.sh", "test_husky_rmf_fleet.sh"):

@@ -45,36 +45,10 @@ ensure_controllers_active() {
   return 1
 }
 
-# Clearpath's launch activates SLAM only after it receives the reply to its
-# "configure" request. On a loaded host that reply can be lost, which leaves
-# SLAM inactive and the map unpublished, so finish the activation here.
-#
 # Usage: ensure_slam_active <robot namespace> <launch process ID>
 ensure_slam_active() {
-  local node="/$1/slam_toolbox" launch_process="$2" inactive_checks=0 state=""
   local limit_seconds="${A300_STARTUP_LIMIT_S:-180}"
-  local deadline=$((SECONDS + limit_seconds))
-  while (( SECONDS < deadline )); do
-    state="$(timeout -k 5s 6s ros2 lifecycle get "$node" 2>/dev/null || true)"
-    case "$state" in
-      active*)
-        echo "Ready: $node is active"
-        return 0
-        ;;
-      inactive*) ((inactive_checks += 1)) ;;
-      *) inactive_checks=0 ;;
-    esac
-    if (( inactive_checks >= 10 )); then
-      echo "WARNING: $node stayed inactive after startup; activating it" >&2
-      timeout -k 5s 20s ros2 lifecycle set "$node" activate >&2 || true
-      inactive_checks=0
-    fi
-    if ! kill -0 "$launch_process" 2>/dev/null; then
-      echo "Launch stopped before $node became active" >&2
-      return 1
-    fi
-    sleep 1
-  done
-  echo "Timed out waiting for $node to become active (last state: ${state:-unknown})" >&2
-  return 1
+  timeout -k 5s "$((limit_seconds + 60))s" \
+    python3 "$(dirname "${BASH_SOURCE[0]}")/activate_slam.py" \
+    "/$1/slam_toolbox" "$2" "$limit_seconds"
 }
