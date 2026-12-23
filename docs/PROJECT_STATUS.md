@@ -1,13 +1,13 @@
 # Project status
 
-**Snapshot: 23 December 2026, at commit `1f31bc6`.** This records what exists, what has been shown to work, and what to know before building further. For how the system works, see [`PROJECT_OVERVIEW.md`](PROJECT_OVERVIEW.md).
+**Snapshot: 23 December 2026, at commit `b7228ba`.** This records what exists, what has been shown to work, and what to know before building further. For how the system works, see [`PROJECT_OVERVIEW.md`](PROJECT_OVERVIEW.md).
 
 ## Summary
 
 - The grid simulation is complete for its current scope and well tested.
 - Single-robot navigation, two-robot fleet dispatch, and all five fault scenarios have passed in headless Gazebo on GitHub Actions.
 - A failed Nav2 goal is no longer reported to Open-RMF as finished. RMF replans and the robot completes its task.
-- The live fault suite passed three times out of three on the current code. Slow runners can still make the fleet cases fail (item 1).
+- On the current code the live fault suite passed two times out of three. The third failed because Nav2 did not finish starting (item 1).
 
 ## How the project got here
 
@@ -22,6 +22,7 @@
 | 16 Nov | Generated-world tests against BFS, and planner benchmarks |
 | 23 Dec | Failed navigation triggers an RMF replan; live test for it; SLAM startup recovery in the fleet test runner (PR #2) |
 | 23 Dec | Blocked-aisle reliability: controller odometry, startup recovery, stuck-command limits, goals in one-cell map gaps, and false pose dropouts (PR #3) |
+| 23 Dec | Slow hosts no longer take healthy robots out of service (PR #4) |
 
 ## What has been verified
 
@@ -39,7 +40,7 @@ The Python unit tests and C++ planner core were last run on 23 December. The oth
 | Seeded episode fixtures | 6 of 6 |
 | Browser UI in Chromium | Both scenarios load, playback reaches the goal, no console errors |
 
-CI passed on `1f31bc6`, including the ROS workspace build, its 34 adapter tests, and RMF asset validation.
+CI passed on `b7228ba`, including the ROS workspace build, its 35 adapter tests, and RMF asset validation.
 
 ### Live Gazebo runs on GitHub Actions
 
@@ -55,7 +56,7 @@ These values come from the logs of the runs on 23 December 2026, all on commit `
 | Nav2 unavailable | Same three runs | Same behavior as the stale transform |
 | Nav2 goal failure | Same three runs | RMF replanned; 0.049 m final error; no contact |
 
-Every run on 23 December. Runs from `ceaa053` on belong to PR #3:
+Every run on 23 December. Runs from `ceaa053` to `1f31bc6` belong to PR #3, and `b7228ba` to PR #4:
 
 | Run | Commit | Suite | Result |
 | --- | --- | --- | --- |
@@ -86,6 +87,10 @@ Every run on 23 December. Runs from `ceaa053` on belong to PR #3:
 | [51402208553](https://github.com/bhogesararam23/autonomous-warehouse-robots/actions/runs/51402208553) | `1f31bc6` | fault-injection | Passed |
 | [51402213068](https://github.com/bhogesararam23/autonomous-warehouse-robots/actions/runs/51402213068) | `1f31bc6` | fault-injection | Passed |
 | [51402217218](https://github.com/bhogesararam23/autonomous-warehouse-robots/actions/runs/51402217218) | `1f31bc6` | fault-injection | Passed |
+| [51445753775](https://github.com/bhogesararam23/autonomous-warehouse-robots/actions/runs/51445753775) | `b7228ba` | both | Passed |
+| [51445742128](https://github.com/bhogesararam23/autonomous-warehouse-robots/actions/runs/51445742128) | `b7228ba` | fault-injection | Passed |
+| [51445749686](https://github.com/bhogesararam23/autonomous-warehouse-robots/actions/runs/51445749686) | `b7228ba` | fault-injection | Passed |
+| [51445746019](https://github.com/bhogesararam23/autonomous-warehouse-robots/actions/runs/51445746019) | `b7228ba` | fault-injection | Four of five passed; in `nav2-unavailable` one robot's Nav2 never finished starting |
 
 **November runs.** There were 18: 6 passed and 12 failed. One early failure was a ROS setup error. The other 11 came while the blocked-aisle test was being developed:
 
@@ -105,7 +110,11 @@ Ordered by how much they matter for further work.
 
 ### Fleet and Nav2
 
-1. **Slow runners still make the transform gate flap.** On a slow runner a robot's pose can stop advancing for more than 1 second of real time, which takes that robot out of service briefly. The four runs on `1f31bc6` logged 56 such dropouts, of 1.0–1.2 s. They still passed, but one passing `nav2-unavailable` case had 19, so a pass there is partly luck. If the healthy robot drops out just as RMF asks for bids, nobody bids and the task fails. That happened in run 51387564412, whose log did not record the reason for the dropout. PR #3 fixed a separate cause, where a pose received just before its clock tick looked future-dated.
+1. **Slow runners can still fail the live tests.** Two causes are known:
+   - A lost startup reply leaves Nav2 inactive. In run [51445746019](https://github.com/bhogesararam23/autonomous-warehouse-robots/actions/runs/51445746019), the reply to the `controller_server` configure request was lost. The Nav2 lifecycle manager waited for it until the test ended, so that robot never registered with RMF. The test runners recover from this for SLAM and the wheel controllers, but not for Nav2.
+   - Simulated waits have real-time limits. RMF waits 2 simulated seconds for bids, and the test allows 90 real seconds for that. The slowest recent GitHub run took 43 s. Local runs limited to two and three CPU cores ran at about 1.5% and 3% of real speed. The first timed out waiting for the assignment, and the second timed out during the drive.
+
+   Before PR #4, slow runners also took healthy robots out of service, because a pose had to advance every real second. The four runs on `1f31bc6` logged 56 such dropouts. The four on `b7228ba` logged none, including one as slow as the earlier runs.
 2. **The fleet simulation gives its controllers no odometry.** `prepare_a300_fleet_profiles.py` turns off the filter that publishes `platform/odom/filtered`, so MPPI reads zero speed and both robots crawl. PR #3 fixed this for the single robot only.
 3. **Failed navigation retries without limit.** A goal that can never be reached keeps its RMF task open, retrying every 30 s, until an operator cancels it. The live test covers one goal that fails once. Separately, `execute_action` still reports unsupported RMF actions as finished; no such actions are configured today.
 4. **The fleet scenario is easy.** Each robot drives 1 m to the nearest goal, and they never need to pass each other. One mutex covers the whole graph, and the recorded run had no RMF negotiation. Conflict resolution and deadlock are untested.
@@ -125,7 +134,7 @@ Ordered by how much they matter for further work.
 
 ## Suggested next steps
 
-1. Make the transform gate and task dispatch tolerate slow runners (item 1).
+1. Recover a lost Nav2 startup reply in the live test runners (item 1).
 2. Give the fleet's controllers odometry (item 2).
 3. Decide when a task whose goal keeps failing should be given up (item 3).
 4. Add a scenario where traffic forces a wait or detour (item 6), and align tie-breaking (item 7).
