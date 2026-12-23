@@ -1,4 +1,4 @@
-"""Check the wheel-controller startup recovery with a stand-in ros2 command."""
+"""Check the A300 startup recovery with a stand-in ros2 command."""
 
 import os
 import subprocess
@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 
-HELPER = Path(__file__).resolve().parent / "scripts" / "a300_controller_startup.sh"
+HELPER = Path(__file__).resolve().parent / "scripts" / "a300_startup.sh"
 
 # States live in one file per controller. The spawner makes its controllers
 # active unless SPAWNER_BROKEN is set, and records how it was called.
@@ -25,12 +25,17 @@ elif [[ "$1 $2 $3" == "run controller_manager spawner" ]]; then
         echo active >"$FAKE_DIR/states/$argument" ;;
     esac
   done
+elif [[ "$1 $2 $3" == "lifecycle get /a300_00000/slam_toolbox" ]]; then
+  cat "$FAKE_DIR/states/slam" 2>/dev/null
+elif [[ "$1 $2 $3 $4" == "lifecycle set /a300_00000/slam_toolbox activate" ]]; then
+  echo "$*" >>"$FAKE_DIR/spawner_calls"
+  [[ -n "${SPAWNER_BROKEN:-}" ]] || echo "active [3]" >"$FAKE_DIR/states/slam"
 fi
 """
 
 
-class ControllerStartupTest(unittest.TestCase):
-    def run_helper(self, states, broken=False, limit=30):
+class StartupHelperCase(unittest.TestCase):
+    def run_helper(self, states, broken=False, limit=30, function="ensure_controllers_active"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "states").mkdir()
@@ -47,18 +52,20 @@ class ControllerStartupTest(unittest.TestCase):
                 **os.environ,
                 "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
                 "FAKE_DIR": directory,
-                "A300_CONTROLLER_LIMIT_S": str(limit),
+                "A300_STARTUP_LIMIT_S": str(limit),
             }
             if broken:
                 environment["SPAWNER_BROKEN"] = "1"
             result = subprocess.run(
                 ["bash", "-c", f"set -eo pipefail; source '{HELPER}'; "
-                 "ensure_controllers_active a300_00000 $$"],
+                 f"{function} a300_00000 $$"],
                 env=environment, capture_output=True, text=True, timeout=60,
             )
             calls = root / "spawner_calls"
             return result, calls.read_text().splitlines() if calls.exists() else []
 
+
+class ControllerStartupTest(StartupHelperCase):
     def test_active_controllers_are_left_alone(self):
         result, calls = self.run_helper(
             {"joint_state_broadcaster": "active", "platform_velocity_controller": "active"}
@@ -83,6 +90,30 @@ class ControllerStartupTest(unittest.TestCase):
         result, _ = self.run_helper({}, broken=True, limit=2)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Timed out", result.stderr)
+
+
+class SlamStartupTest(StartupHelperCase):
+    def run_slam(self, state, **options):
+        return self.run_helper({"slam": state}, function="ensure_slam_active", **options)
+
+    def test_active_slam_is_left_alone(self):
+        result, calls = self.run_slam("active [3]")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, [])
+
+    def test_slam_stuck_inactive_is_activated(self):
+        result, calls = self.run_slam("inactive [2]")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, ["lifecycle set /a300_00000/slam_toolbox activate"])
+
+    def test_slam_that_never_activates_fails_the_run(self):
+        result, _ = self.run_slam("inactive [2]", broken=True, limit=2)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Timed out", result.stderr)
+
+    def test_single_robot_runner_recovers_slam(self):
+        runner = HELPER.parent / "test_husky_nav2_e2e.sh"
+        self.assertIn('ensure_slam_active a300_00000 "$sim_pid"', runner.read_text())
 
 
 if __name__ == "__main__":

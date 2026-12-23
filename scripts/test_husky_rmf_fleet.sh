@@ -10,7 +10,7 @@ profile_generator="$repo_root/scripts/prepare_a300_fleet_profiles.py"
 instrumenter="$repo_root/scripts/prepare_husky_nav2_smoke.py"
 smoke_client="$repo_root/scripts/rmf_a300_fleet_smoke.py"
 launch_name="warehouse_rmf_fleet a300_fleet.launch.py"
-source "$repo_root/scripts/a300_controller_startup.sh"
+source "$repo_root/scripts/a300_startup.sh"
 run_root="${HUSKY_RMF_FLEET_RUN_ROOT:-${TMPDIR:-/tmp}}"
 run_dir="$(mktemp -d "$run_root/husky-rmf-fleet.XXXXXX")"
 profiles_root="$run_dir/profiles"
@@ -193,37 +193,6 @@ wait_for_publisher() {
   return 1
 }
 
-# Clearpath's launch activates SLAM only after it receives the reply to its
-# "configure" request. On a loaded host that reply can be lost, which leaves
-# SLAM inactive and the map unpublished, so finish the activation here.
-ensure_slam_active() {
-  local node="/$1/slam_toolbox" limit_seconds=180 inactive_checks=0 state=""
-  local deadline=$((SECONDS + limit_seconds))
-  while (( SECONDS < deadline )); do
-    state="$(timeout 6s ros2 lifecycle get "$node" 2>/dev/null || true)"
-    case "$state" in
-      active*)
-        echo "Ready: $node is active"
-        return 0
-        ;;
-      inactive*) ((inactive_checks += 1)) ;;
-      *) inactive_checks=0 ;;
-    esac
-    if (( inactive_checks >= 10 )); then
-      echo "WARNING: $node stayed inactive after startup; activating it" >&2
-      timeout 20s ros2 lifecycle set "$node" activate >&2 || true
-      inactive_checks=0
-    fi
-    if ! kill -0 "$launch_pid" 2>/dev/null; then
-      echo "Launch stopped before $node became active" >&2
-      return 1
-    fi
-    sleep 1
-  done
-  echo "Timed out waiting for $node to become active (last state: ${state:-unknown})" >&2
-  return 1
-}
-
 verify_nav2_parameter() {
   local robot="$1" parameter="$2" expected="$3" output="" actual=""
   for _ in $(seq 1 30); do
@@ -264,8 +233,8 @@ wait_for_publisher /a300_00000/sensors/lidar2d_0/scan 180
 wait_for_publisher /a300_00001/sensors/lidar2d_0/scan 180
 ensure_controllers_active a300_00000 "$launch_pid"
 ensure_controllers_active a300_00001 "$launch_pid"
-ensure_slam_active a300_00000
-ensure_slam_active a300_00001
+ensure_slam_active a300_00000 "$launch_pid"
+ensure_slam_active a300_00001 "$launch_pid"
 wait_for_publisher /a300_00000/map 180
 wait_for_publisher /a300_00001/map 180
 wait_for_publisher /rmf_traffic/participants 90
