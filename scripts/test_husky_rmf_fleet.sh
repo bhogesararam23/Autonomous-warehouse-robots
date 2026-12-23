@@ -177,7 +177,7 @@ wait_for_publisher() {
   local topic="$1" limit_seconds="$2" elapsed=0
   while (( elapsed < limit_seconds )); do
     local info
-    info="$(timeout 4s ros2 topic info "$topic" 2>/dev/null || true)"
+    info="$(timeout -k 5s 4s ros2 topic info "$topic" 2>/dev/null || true)"
     if grep -Eq 'Publisher count: [1-9][0-9]*' <<<"$info"; then
       echo "Ready: $topic"
       return 0
@@ -196,7 +196,7 @@ wait_for_publisher() {
 verify_nav2_parameter() {
   local robot="$1" parameter="$2" expected="$3" output="" actual=""
   for _ in $(seq 1 30); do
-    output="$(timeout 6s ros2 param get "/$robot/controller_server" "$parameter" 2>/dev/null || true)"
+    output="$(timeout -k 5s 6s ros2 param get "/$robot/controller_server" "$parameter" 2>/dev/null || true)"
     actual="$(sed -n 's/^Double value is: //p' <<<"$output" | tail -n 1)"
     if [[ -n "$actual" ]] && python3 - "$actual" "$expected" <<'PY'
 import math

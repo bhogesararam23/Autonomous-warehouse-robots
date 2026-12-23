@@ -12,7 +12,7 @@ ensure_controllers_active() {
   local deadline=$((SECONDS + limit_seconds))
   local -a unfinished=()
   while (( SECONDS < deadline )); do
-    listing="$(timeout 15s ros2 control list_controllers \
+    listing="$(timeout -k 5s 15s ros2 control list_controllers \
       -c "/$robot/controller_manager" 2>/dev/null |
       sed -E 's/\x1b\[[0-9;]*m//g' || true)"
     unfinished=()
@@ -34,7 +34,7 @@ ensure_controllers_active() {
     # Give Clearpath's own spawner time to finish first.
     if (( unfinished_checks >= 5 )); then
       echo "WARNING: $robot controllers not active after startup: ${unfinished[*]}; starting them" >&2
-      timeout 150s ros2 run controller_manager spawner \
+      timeout -k 5s 150s ros2 run controller_manager spawner \
         --controller-manager-timeout 60 --switch-timeout 60 --service-call-timeout 70 \
         "${unfinished[@]}" --ros-args -r "__ns:=/$robot" >&2 || true
       unfinished_checks=0
@@ -55,7 +55,7 @@ ensure_slam_active() {
   local limit_seconds="${A300_STARTUP_LIMIT_S:-180}"
   local deadline=$((SECONDS + limit_seconds))
   while (( SECONDS < deadline )); do
-    state="$(timeout 6s ros2 lifecycle get "$node" 2>/dev/null || true)"
+    state="$(timeout -k 5s 6s ros2 lifecycle get "$node" 2>/dev/null || true)"
     case "$state" in
       active*)
         echo "Ready: $node is active"
@@ -66,7 +66,7 @@ ensure_slam_active() {
     esac
     if (( inactive_checks >= 10 )); then
       echo "WARNING: $node stayed inactive after startup; activating it" >&2
-      timeout 20s ros2 lifecycle set "$node" activate >&2 || true
+      timeout -k 5s 20s ros2 lifecycle set "$node" activate >&2 || true
       inactive_checks=0
     fi
     if ! kill -0 "$launch_process" 2>/dev/null; then

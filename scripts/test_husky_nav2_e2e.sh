@@ -155,7 +155,7 @@ wait_for_publisher() {
   local elapsed=0
   while (( elapsed < limit_seconds )); do
     local info
-    info="$(timeout 4s ros2 topic info "$topic" 2>/dev/null || true)"
+    info="$(timeout -k 5s 4s ros2 topic info "$topic" 2>/dev/null || true)"
     if grep -Eq 'Publisher count: [1-9][0-9]*' <<<"$info"; then
       echo "Ready: $topic"
       return 0

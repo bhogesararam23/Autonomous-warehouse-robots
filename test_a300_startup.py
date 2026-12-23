@@ -1,8 +1,10 @@
 """Check the A300 startup recovery with a stand-in ros2 command."""
 
 import os
+import re
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -26,6 +28,12 @@ elif [[ "$1 $2 $3" == "run controller_manager spawner" ]]; then
     esac
   done
 elif [[ "$1 $2 $3" == "lifecycle get /a300_00000/slam_toolbox" ]]; then
+  if [[ -e "$FAKE_DIR/states/hang_once" ]]; then
+    rm "$FAKE_DIR/states/hang_once"
+    trap '' TERM
+    /bin/sleep 45 >/dev/null 2>&1 & wait
+    while kill -0 $! 2>/dev/null; do wait; done
+  fi
   cat "$FAKE_DIR/states/slam" 2>/dev/null
 elif [[ "$1 $2 $3 $4" == "lifecycle set /a300_00000/slam_toolbox activate" ]]; then
   echo "$*" >>"$FAKE_DIR/spawner_calls"
@@ -114,6 +122,26 @@ class SlamStartupTest(StartupHelperCase):
     def test_single_robot_runner_recovers_slam(self):
         runner = HELPER.parent / "test_husky_nav2_e2e.sh"
         self.assertIn('ensure_slam_active a300_00000 "$sim_pid"', runner.read_text())
+
+
+class StuckCommandTest(StartupHelperCase):
+    """A ros2 command waiting for a lost reply can ignore the stop signal."""
+
+    def test_stuck_command_is_killed_and_retried(self):
+        started = time.monotonic()
+        result, _ = self.run_helper(
+            {"slam": "active [3]", "hang_once": ""}, function="ensure_slam_active"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(time.monotonic() - started, 25)
+
+    def test_every_time_limit_has_a_forced_stop(self):
+        for name in ("a300_startup.sh", "test_husky_nav2_e2e.sh", "test_husky_rmf_fleet.sh"):
+            text = (HELPER.parent / name).read_text()
+            limits = re.findall(r"\btimeout (?:-\S+ \S+ )*\d+s? ros2.*", text)
+            self.assertTrue(limits, name)
+            for command in limits:
+                self.assertRegex(command, r"^timeout -k \d+s ", name)
 
 
 if __name__ == "__main__":
