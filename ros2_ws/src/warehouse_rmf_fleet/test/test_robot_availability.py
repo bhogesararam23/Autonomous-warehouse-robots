@@ -81,6 +81,26 @@ class TransformFreshnessMonitorTest(unittest.TestCase):
             )
         )
 
+    def test_transform_received_just_before_its_clock_tick_is_fresh(self):
+        # TF and /clock are separate topics; one 3 ms simulation step of skew
+        # was seen live and must not take a healthy robot out of service.
+        now = 10 * NANOSECONDS_PER_SECOND
+        self.assertTrue(self.monitor.observe(now + 3_000_000, now, monotonic_now=20.0))
+        self.assertIsNone(self.monitor.problem)
+
+    def test_clock_skew_allowance_is_small(self):
+        now = 10 * NANOSECONDS_PER_SECOND
+        self.assertFalse(self.monitor.observe(now + 101_000_000, now, monotonic_now=20.0))
+        self.assertIn("future", self.monitor.problem)
+
+    def test_problem_names_the_failed_check(self):
+        stamp = 10 * NANOSECONDS_PER_SECOND
+        self.monitor.observe(stamp, stamp, monotonic_now=20.0)
+        self.monitor.observe(stamp, stamp, monotonic_now=22.0)
+        self.assertIn("not advanced for 2.0", self.monitor.problem)
+        self.monitor.observe(stamp + 1, stamp + 3 * NANOSECONDS_PER_SECOND, monotonic_now=22.1)
+        self.assertIn("3.000 s old", self.monitor.problem)
+
     def test_paused_ros_clock_does_not_keep_a_frozen_transform_fresh(self):
         stamp = 10 * NANOSECONDS_PER_SECOND
         self.assertTrue(self.monitor.observe(stamp, stamp, monotonic_now=20.0))

@@ -9,6 +9,7 @@ profile_source="$repo_root/ros2_ws/src/warehouse_astar_planner/config/robot.yaml
 helper="$repo_root/scripts/prepare_husky_nav2_smoke.py"
 headless_launch="$repo_root/scripts/husky_nav2_headless.launch.py"
 smoke_client="$repo_root/scripts/husky_nav2_e2e_smoke.py"
+source "$repo_root/scripts/a300_startup.sh"
 run_root="${HUSKY_SMOKE_RUN_ROOT:-${TMPDIR:-/tmp}}"
 run_dir="$(mktemp -d "$run_root/husky-nav2-e2e.XXXXXX")"
 setup_dir="$run_dir/clearpath"
@@ -154,7 +155,7 @@ wait_for_publisher() {
   local elapsed=0
   while (( elapsed < limit_seconds )); do
     local info
-    info="$(timeout 4s ros2 topic info "$topic" 2>/dev/null || true)"
+    info="$(timeout -k 5s 4s ros2 topic info "$topic" 2>/dev/null || true)"
     if grep -Eq 'Publisher count: [1-9][0-9]*' <<<"$info"; then
       echo "Ready: $topic"
       return 0
@@ -171,11 +172,13 @@ wait_for_publisher() {
 }
 
 wait_for_publisher /a300_00000/sensors/lidar2d_0/scan 150
+ensure_controllers_active a300_00000 "$sim_pid"
 
 setsid ros2 launch clearpath_nav2_demos slam.launch.py \
   setup_path:="$setup_dir" use_sim_time:=true \
   >"$run_dir/slam.log" 2>&1 &
 slam_pid=$!
+ensure_slam_active a300_00000 "$sim_pid"
 wait_for_publisher /a300_00000/map 150
 
 setsid ros2 launch warehouse_astar_planner nav2.launch.py \

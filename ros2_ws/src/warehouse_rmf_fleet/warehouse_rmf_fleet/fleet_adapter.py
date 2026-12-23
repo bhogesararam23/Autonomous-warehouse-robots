@@ -228,7 +228,7 @@ class RobotNav2Bridge(Node):
             monotonic_now=time.monotonic(),
         ):
             self._mark_robot_unavailable(
-                "map-to-base transform is stale, future-dated, or not advancing"
+                f"map-to-base {self._tf_freshness.problem}"
             )
             return
         if not self._nav2_action_server_ready():

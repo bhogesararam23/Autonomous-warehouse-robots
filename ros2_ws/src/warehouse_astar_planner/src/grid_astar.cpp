@@ -76,6 +76,31 @@ bool isTraversable(
   return cost < options.lethal_threshold;
 }
 
+// SLAM redraws its map from laser beams, so a floor cell can turn unknown for a
+// while when the map is resized. Recognise such a gap: it has known traversable
+// cells on two opposite sides and no known obstacle touching it.
+bool isOneCellMapGap(const CostGrid & grid, GridCell cell, const PlannerOptions & options)
+{
+  if (grid.costs[indexOf(grid, cell.x, cell.y)] != kUnknownCost ||
+    cell.x == 0 || cell.y == 0 || cell.x + 1 >= grid.width || cell.y + 1 >= grid.height)
+  {
+    return false;
+  }
+  for (auto y = cell.y - 1; y <= cell.y + 1; ++y) {
+    for (auto x = cell.x - 1; x <= cell.x + 1; ++x) {
+      const auto cost = grid.costs[indexOf(grid, x, y)];
+      if (cost != kUnknownCost && cost >= options.lethal_threshold) {
+        return false;
+      }
+    }
+  }
+  const auto known = [&grid](std::size_t x, std::size_t y) {
+      return grid.costs[indexOf(grid, x, y)] != kUnknownCost;
+    };
+  return (known(cell.x - 1, cell.y) && known(cell.x + 1, cell.y)) ||
+         (known(cell.x, cell.y - 1) && known(cell.x, cell.y + 1));
+}
+
 double entryCost(std::uint8_t cost, const PlannerOptions & options)
 {
   if (cost == kUnknownCost) {
@@ -121,7 +146,7 @@ void validate(
   if (!isTraversable(grid, start.x, start.y, options)) {
     throw PlanningError("Start cell is blocked or unknown");
   }
-  if (!isTraversable(grid, goal.x, goal.y, options)) {
+  if (!isTraversable(grid, goal.x, goal.y, options) && !isOneCellMapGap(grid, goal, options)) {
     throw PlanningError("Goal cell is blocked or unknown");
   }
 }
@@ -203,7 +228,8 @@ std::vector<GridCell> findPath(
 
       const auto next_x = static_cast<std::size_t>(next_x_signed);
       const auto next_y = static_cast<std::size_t>(next_y_signed);
-      if (!isTraversable(grid, next_x, next_y, options)) {
+      // validate() already accepted the goal cell, including a one-cell map gap.
+      if (GridCell{next_x, next_y} != goal && !isTraversable(grid, next_x, next_y, options)) {
         continue;
       }
 

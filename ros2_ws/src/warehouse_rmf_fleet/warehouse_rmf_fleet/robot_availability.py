@@ -8,6 +8,9 @@ from dataclasses import dataclass
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
 DEFAULT_TRANSFORM_MAX_AGE_SECONDS = 1.0
+# TF and /clock arrive on separate topics, so a new transform can be received
+# just before the clock tick it belongs to and look slightly future-dated.
+CLOCK_SKEW_ALLOWANCE_NS = 100_000_000
 
 
 class TransformFreshnessMonitor:
@@ -27,6 +30,7 @@ class TransformFreshnessMonitor:
             raise ValueError("max_age_seconds must be at least one nanosecond")
         self._last_stamp_ns: int | None = None
         self._last_progress_monotonic: float | None = None
+        self.problem: str | None = None
 
     def observe(
         self,
@@ -39,6 +43,7 @@ class TransformFreshnessMonitor:
 
         A backwards transform timestamp is treated as a time reset and fails
         closed for that sample. A later advancing timestamp can recover.
+        ``problem`` then describes the failed check, or is None when fresh.
         """
         if isinstance(transform_stamp_ns, bool) or not isinstance(transform_stamp_ns, int):
             raise ValueError("transform_stamp_ns must be an integer")
@@ -49,6 +54,7 @@ class TransformFreshnessMonitor:
             raise ValueError("monotonic_now must be finite")
 
         if transform_stamp_ns <= 0 or ros_now_ns <= 0:
+            self.problem = "transform or ROS clock has no time yet"
             return False
 
         if self._last_stamp_ns is None:
@@ -57,6 +63,7 @@ class TransformFreshnessMonitor:
         elif transform_stamp_ns < self._last_stamp_ns:
             self._last_stamp_ns = transform_stamp_ns
             self._last_progress_monotonic = wall_now
+            self.problem = "transform time went backwards"
             return False
         elif transform_stamp_ns > self._last_stamp_ns:
             self._last_stamp_ns = transform_stamp_ns
@@ -65,10 +72,15 @@ class TransformFreshnessMonitor:
         assert self._last_progress_monotonic is not None
         ros_age_ns = ros_now_ns - transform_stamp_ns
         wall_age = wall_now - self._last_progress_monotonic
-        return (
-            0 <= ros_age_ns <= self._max_age_ns
-            and 0.0 <= wall_age <= self._max_age_seconds
-        )
+        if ros_age_ns < -CLOCK_SKEW_ALLOWANCE_NS:
+            self.problem = f"transform is {-ros_age_ns / 1e9:.3f} s in the future"
+        elif ros_age_ns > self._max_age_ns:
+            self.problem = f"transform is {ros_age_ns / 1e9:.3f} s old"
+        elif not 0.0 <= wall_age <= self._max_age_seconds:
+            self.problem = f"transform has not advanced for {wall_age:.1f} s"
+        else:
+            self.problem = None
+        return self.problem is None
 
 
 class RMFUpdateHandleNotReady(RuntimeError):

@@ -24,6 +24,10 @@ from launch_ros.actions import PushRosNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nav2_fault_profile import apply_fault_test_profile
+from nav2_vendor_fixes import (
+    connect_controller_odometry,
+    extend_action_acknowledge_timeout,
+)
 
 
 SCAN_TOPIC_PATHS = (
@@ -101,6 +105,9 @@ def launch_setup(context, *args, **kwargs):
     planner_server.setdefault("GridBased", {}).update(
         planner_overlay["planner_server"]["ros__parameters"]["GridBased"]
     )
+
+    connect_controller_odometry(params)
+    extend_action_acknowledge_timeout(params)
 
     goal_checker_overrides = (
         planner_overlay.get("controller_server", {})
