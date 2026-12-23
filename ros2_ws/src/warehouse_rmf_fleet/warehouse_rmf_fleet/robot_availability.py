@@ -8,28 +8,39 @@ from dataclasses import dataclass
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
 DEFAULT_TRANSFORM_MAX_AGE_SECONDS = 1.0
+# The clock was seen to stall for 4 s on a heavily loaded host.
+DEFAULT_CLOCK_STALL_LIMIT_SECONDS = 10.0
 # TF and /clock arrive on separate topics, so a new transform can be received
 # just before the clock tick it belongs to and look slightly future-dated.
 CLOCK_SKEW_ALLOWANCE_NS = 100_000_000
 
 
 class TransformFreshnessMonitor:
-    """Check TF source time and source-time progress using a steady local clock.
+    """Check a transform's age in ROS time, and that ROS time is advancing.
 
-    ROS time catches delayed or future-stamped transforms. The steady-time
-    progress check also catches a paused simulation clock or a transform source
-    that repeats the same old timestamp.
+    ROS time catches delayed, frozen, or future-stamped transforms at any
+    simulation speed. A stopped ROS clock would hide a frozen transform, so a
+    steady local clock checks that ROS time still advances. That limit is
+    longer because a slow simulation can stall for seconds; nothing in it moves
+    while it does.
     """
 
-    def __init__(self, max_age_seconds: float = DEFAULT_TRANSFORM_MAX_AGE_SECONDS):
+    def __init__(
+        self,
+        max_age_seconds: float = DEFAULT_TRANSFORM_MAX_AGE_SECONDS,
+        max_clock_stall_seconds: float = DEFAULT_CLOCK_STALL_LIMIT_SECONDS,
+    ):
         if not math.isfinite(max_age_seconds) or max_age_seconds <= 0.0:
             raise ValueError("max_age_seconds must be finite and positive")
         self._max_age_ns = int(round(max_age_seconds * NANOSECONDS_PER_SECOND))
-        self._max_age_seconds = float(max_age_seconds)
         if self._max_age_ns <= 0:
             raise ValueError("max_age_seconds must be at least one nanosecond")
+        if not math.isfinite(max_clock_stall_seconds) or max_clock_stall_seconds <= 0.0:
+            raise ValueError("max_clock_stall_seconds must be finite and positive")
+        self._max_clock_stall_seconds = float(max_clock_stall_seconds)
         self._last_stamp_ns: int | None = None
-        self._last_progress_monotonic: float | None = None
+        self._last_ros_now_ns: int | None = None
+        self._last_clock_progress_monotonic: float | None = None
         self.problem: str | None = None
 
     def observe(
@@ -39,7 +50,7 @@ class TransformFreshnessMonitor:
         *,
         monotonic_now: float | None = None,
     ) -> bool:
-        """Return whether a transform is fresh in ROS time and still advancing.
+        """Return whether a transform is fresh and the ROS clock is running.
 
         A backwards transform timestamp is treated as a time reset and fails
         closed for that sample. A later advancing timestamp can recover.
@@ -57,27 +68,25 @@ class TransformFreshnessMonitor:
             self.problem = "transform or ROS clock has no time yet"
             return False
 
-        if self._last_stamp_ns is None:
-            self._last_stamp_ns = transform_stamp_ns
-            self._last_progress_monotonic = wall_now
-        elif transform_stamp_ns < self._last_stamp_ns:
-            self._last_stamp_ns = transform_stamp_ns
-            self._last_progress_monotonic = wall_now
+        if ros_now_ns != self._last_ros_now_ns:
+            self._last_ros_now_ns = ros_now_ns
+            self._last_clock_progress_monotonic = wall_now
+
+        previous_stamp_ns = self._last_stamp_ns
+        self._last_stamp_ns = transform_stamp_ns
+        if previous_stamp_ns is not None and transform_stamp_ns < previous_stamp_ns:
             self.problem = "transform time went backwards"
             return False
-        elif transform_stamp_ns > self._last_stamp_ns:
-            self._last_stamp_ns = transform_stamp_ns
-            self._last_progress_monotonic = wall_now
 
-        assert self._last_progress_monotonic is not None
+        assert self._last_clock_progress_monotonic is not None
         ros_age_ns = ros_now_ns - transform_stamp_ns
-        wall_age = wall_now - self._last_progress_monotonic
+        clock_stall = wall_now - self._last_clock_progress_monotonic
         if ros_age_ns < -CLOCK_SKEW_ALLOWANCE_NS:
             self.problem = f"transform is {-ros_age_ns / 1e9:.3f} s in the future"
         elif ros_age_ns > self._max_age_ns:
             self.problem = f"transform is {ros_age_ns / 1e9:.3f} s old"
-        elif not 0.0 <= wall_age <= self._max_age_seconds:
-            self.problem = f"transform has not advanced for {wall_age:.1f} s"
+        elif not 0.0 <= clock_stall <= self._max_clock_stall_seconds:
+            self.problem = f"ROS clock has not advanced for {clock_stall:.1f} s"
         else:
             self.problem = None
         return self.problem is None

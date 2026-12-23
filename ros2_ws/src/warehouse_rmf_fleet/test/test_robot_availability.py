@@ -93,28 +93,45 @@ class TransformFreshnessMonitorTest(unittest.TestCase):
         self.assertFalse(self.monitor.observe(now + 101_000_000, now, monotonic_now=20.0))
         self.assertIn("future", self.monitor.problem)
 
-    def test_problem_names_the_failed_check(self):
-        stamp = 10 * NANOSECONDS_PER_SECOND
-        self.monitor.observe(stamp, stamp, monotonic_now=20.0)
-        self.monitor.observe(stamp, stamp, monotonic_now=22.0)
-        self.assertIn("not advanced for 2.0", self.monitor.problem)
-        self.monitor.observe(stamp + 1, stamp + 3 * NANOSECONDS_PER_SECOND, monotonic_now=22.1)
-        self.assertIn("3.000 s old", self.monitor.problem)
-
-    def test_paused_ros_clock_does_not_keep_a_frozen_transform_fresh(self):
+    def test_slow_simulation_does_not_take_a_healthy_robot_out(self):
+        # Seen live on a loaded host: the whole simulation stalls for a few
+        # seconds, so neither the clock nor the transform advances.
         stamp = 10 * NANOSECONDS_PER_SECOND
         self.assertTrue(self.monitor.observe(stamp, stamp, monotonic_now=20.0))
-        self.assertTrue(self.monitor.observe(stamp, stamp, monotonic_now=20.9))
-        self.assertFalse(self.monitor.observe(stamp, stamp, monotonic_now=21.01))
+        self.assertTrue(self.monitor.observe(stamp, stamp, monotonic_now=24.0))
+        self.assertTrue(
+            self.monitor.observe(stamp, stamp + 30_000_000, monotonic_now=28.0)
+        )
+        self.assertTrue(
+            self.monitor.observe(stamp, stamp + 60_000_000, monotonic_now=36.0)
+        )
+
+    def test_frozen_transform_is_stale_once_the_clock_moves_on(self):
+        stamp = 10 * NANOSECONDS_PER_SECOND
+        self.assertTrue(self.monitor.observe(stamp, stamp, monotonic_now=20.0))
+        self.assertFalse(
+            self.monitor.observe(
+                stamp, stamp + 1_001_000_000, monotonic_now=21.001
+            )
+        )
+        self.assertIn("1.001 s old", self.monitor.problem)
+
+    def test_stopped_ros_clock_does_not_keep_a_frozen_transform_fresh(self):
+        stamp = 10 * NANOSECONDS_PER_SECOND
+        self.assertTrue(self.monitor.observe(stamp, stamp, monotonic_now=20.0))
+        self.assertTrue(self.monitor.observe(stamp, stamp, monotonic_now=29.9))
+        self.assertFalse(self.monitor.observe(stamp, stamp, monotonic_now=30.1))
+        self.assertIn("clock has not advanced for 10.1 s", self.monitor.problem)
 
         recovered_stamp = stamp + 100_000_000
         self.assertTrue(
             self.monitor.observe(
                 recovered_stamp,
                 recovered_stamp,
-                monotonic_now=21.1,
+                monotonic_now=30.3,
             )
         )
+        self.assertIsNone(self.monitor.problem)
 
     def test_backwards_transform_time_fails_closed_until_time_advances(self):
         self.assertTrue(
@@ -145,6 +162,8 @@ class TransformFreshnessMonitorTest(unittest.TestCase):
         for value in (0.0, -1.0, math.inf, math.nan):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 TransformFreshnessMonitor(value)
+            with self.assertRaises(ValueError):
+                TransformFreshnessMonitor(1.0, max_clock_stall_seconds=value)
 
 
 class RMFRobotAvailabilityGateTest(unittest.TestCase):
