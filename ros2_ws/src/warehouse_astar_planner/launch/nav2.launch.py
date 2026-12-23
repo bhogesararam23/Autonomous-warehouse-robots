@@ -24,7 +24,10 @@ from launch_ros.actions import PushRosNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nav2_fault_profile import apply_fault_test_profile
-from nav2_odometry_profile import connect_controller_odometry
+from nav2_vendor_fixes import (
+    connect_controller_odometry,
+    extend_action_acknowledge_timeout,
+)
 
 
 SCAN_TOPIC_PATHS = (
@@ -104,6 +107,7 @@ def launch_setup(context, *args, **kwargs):
     )
 
     connect_controller_odometry(params)
+    extend_action_acknowledge_timeout(params)
 
     goal_checker_overrides = (
         planner_overlay.get("controller_server", {})

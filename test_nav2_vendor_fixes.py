@@ -12,10 +12,14 @@ LAUNCH_DIR = (
 )
 sys.path.insert(0, str(LAUNCH_DIR))
 
-from nav2_odometry_profile import connect_controller_odometry
+from nav2_vendor_fixes import (
+    ACTION_ACKNOWLEDGE_TIMEOUT_MS,
+    connect_controller_odometry,
+    extend_action_acknowledge_timeout,
+)
 
 
-class Nav2OdometryProfileTest(unittest.TestCase):
+class ControllerOdometryTest(unittest.TestCase):
     @staticmethod
     def vendor_parameters():
         return {
@@ -54,6 +58,32 @@ class Nav2OdometryProfileTest(unittest.TestCase):
         del params["controller_server"]
         with self.assertRaisesRegex(ValueError, "controller_server"):
             connect_controller_odometry(params)
+
+
+class ActionAcknowledgeTimeoutTest(unittest.TestCase):
+    @staticmethod
+    def parameters(timeout):
+        return {"bt_navigator": {"ros__parameters": {"default_server_timeout": timeout}}}
+
+    def test_short_vendor_timeout_is_extended(self):
+        params = self.parameters(20)
+        extend_action_acknowledge_timeout(params)
+        self.assertEqual(
+            params["bt_navigator"]["ros__parameters"]["default_server_timeout"],
+            ACTION_ACKNOWLEDGE_TIMEOUT_MS,
+        )
+        self.assertGreaterEqual(ACTION_ACKNOWLEDGE_TIMEOUT_MS, 1000)
+
+    def test_longer_vendor_timeout_is_kept(self):
+        params = self.parameters(5000)
+        extend_action_acknowledge_timeout(params)
+        self.assertEqual(
+            params["bt_navigator"]["ros__parameters"]["default_server_timeout"], 5000
+        )
+
+    def test_missing_vendor_timeout_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "default_server_timeout"):
+            extend_action_acknowledge_timeout({"bt_navigator": {"ros__parameters": {}}})
 
 
 if __name__ == "__main__":

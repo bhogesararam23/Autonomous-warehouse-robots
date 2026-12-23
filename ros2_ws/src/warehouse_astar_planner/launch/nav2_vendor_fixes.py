@@ -1,8 +1,11 @@
-"""ROS-independent wiring of the Nav2 controller to the A300's odometry."""
+"""ROS-independent corrections to Clearpath's A300 Nav2 parameters."""
 
 from __future__ import annotations
 
 from typing import Any
+
+
+ACTION_ACKNOWLEDGE_TIMEOUT_MS = 1000
 
 
 def connect_controller_odometry(params: dict[str, Any]) -> str:
@@ -24,3 +27,16 @@ def connect_controller_odometry(params: dict[str, Any]) -> str:
         raise ValueError("Clearpath A300 Nav2 bt_navigator odom_topic is missing")
     controller["odom_topic"] = topic
     return topic
+
+
+def extend_action_acknowledge_timeout(params: dict[str, Any]) -> None:
+    """Give Nav2's servers time to acknowledge requests on a busy computer.
+
+    Clearpath allows 20 ms of real time. One late reply from the planner aborts
+    the whole navigation goal, although the planner itself is healthy.
+    """
+    navigator = params.get("bt_navigator", {}).get("ros__parameters", {})
+    timeout = navigator.get("default_server_timeout")
+    if not isinstance(timeout, int) or timeout <= 0:
+        raise ValueError("Clearpath A300 Nav2 default_server_timeout is missing")
+    navigator["default_server_timeout"] = max(timeout, ACTION_ACKNOWLEDGE_TIMEOUT_MS)
