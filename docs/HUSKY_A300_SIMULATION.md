@@ -151,7 +151,7 @@ Before running, build and source the workspace as described above. The generated
 
 This regression is also available in the [manual live-simulation GitHub Actions workflow](LIVE_SIMULATION_CI.md), which uploads logs, runner diagnostics, and generated result JSON. Hosted-runner timing and graphics resources can vary; see that guide for the limits and how to interpret a failed run.
 
-The test was exercised in the real headless Gazebo simulation: `NavigateToPose` returned `SUCCEEDED` with error code 0, the goal was `(1.30, 0.00)` and the final pose was `(1.054, 0.008)` (0.247 m XY error, within tolerance), all 17 contact publishers were verified, and no non-floor contacts were observed.
+The latest recorded pass is [GitHub Actions run 42404668574](https://github.com/bhogesararam23/autonomous-warehouse-robots/actions/runs/42404668574) (7 November 2026, commit `710e760`). `NavigateToPose` returned `SUCCEEDED` with error code 0, the goal was `(1.30, 0.00)`, and the final pose was `(1.251, 0.009)`, a 0.050 m XY error. All 17 contact publishers were verified and no non-floor contacts were observed. An earlier result with a 0.247 m error is consistent with Clearpath's default 0.25 m goal tolerance rather than the 0.05 m this package now sets.
 
 ## Model and safety boundary
 

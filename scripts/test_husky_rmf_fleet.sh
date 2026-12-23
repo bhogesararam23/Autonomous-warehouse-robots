@@ -34,6 +34,9 @@ case "${HUSKY_RMF_FLEET_FAULT:-none}" in
     smoke_fault_args=(--fault-injection nav2-unavailable)
     export HUSKY_RMF_FLEET_ENABLE_TEST_FAULTS=1
     ;;
+  nav2-goal-failure)
+    smoke_fault_args=(--fault-injection nav2-goal-failure)
+    ;;
   *)
     echo "Unsupported HUSKY_RMF_FLEET_FAULT: ${HUSKY_RMF_FLEET_FAULT}" >&2
     exit 2
@@ -189,6 +192,37 @@ wait_for_publisher() {
   return 1
 }
 
+# Clearpath's launch activates SLAM only after it receives the reply to its
+# "configure" request. On a loaded host that reply can be lost, which leaves
+# SLAM inactive and the map unpublished, so finish the activation here.
+ensure_slam_active() {
+  local node="/$1/slam_toolbox" limit_seconds=180 inactive_checks=0 state=""
+  local deadline=$((SECONDS + limit_seconds))
+  while (( SECONDS < deadline )); do
+    state="$(timeout 6s ros2 lifecycle get "$node" 2>/dev/null || true)"
+    case "$state" in
+      active*)
+        echo "Ready: $node is active"
+        return 0
+        ;;
+      inactive*) ((inactive_checks += 1)) ;;
+      *) inactive_checks=0 ;;
+    esac
+    if (( inactive_checks >= 10 )); then
+      echo "WARNING: $node stayed inactive after startup; activating it" >&2
+      timeout 20s ros2 lifecycle set "$node" activate >&2 || true
+      inactive_checks=0
+    fi
+    if ! kill -0 "$launch_pid" 2>/dev/null; then
+      echo "Launch stopped before $node became active" >&2
+      return 1
+    fi
+    sleep 1
+  done
+  echo "Timed out waiting for $node to become active (last state: ${state:-unknown})" >&2
+  return 1
+}
+
 verify_nav2_parameter() {
   local robot="$1" parameter="$2" expected="$3" output="" actual=""
   for _ in $(seq 1 30); do
@@ -227,6 +261,8 @@ PY
 
 wait_for_publisher /a300_00000/sensors/lidar2d_0/scan 180
 wait_for_publisher /a300_00001/sensors/lidar2d_0/scan 180
+ensure_slam_active a300_00000
+ensure_slam_active a300_00001
 wait_for_publisher /a300_00000/map 180
 wait_for_publisher /a300_00001/map 180
 wait_for_publisher /rmf_traffic/participants 90
@@ -257,6 +293,8 @@ elif [[ "${HUSKY_RMF_FLEET_FAULT:-none}" == stale-tf ]]; then
   echo "PASS: stale TF disabled RMF task intake and recovery restored the gate."
 elif [[ "${HUSKY_RMF_FLEET_FAULT:-none}" == nav2-unavailable ]]; then
   echo "PASS: unavailable Nav2 readiness disabled RMF task intake and recovery restored the gate."
+elif [[ "${HUSKY_RMF_FLEET_FAULT:-none}" == nav2-goal-failure ]]; then
+  echo "PASS: RMF replanned after a failed Nav2 goal and finished the task at its goal."
 else
   echo "PASS: Open-RMF dispatched both simulated A300s through the shared schedule."
 fi

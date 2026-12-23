@@ -7,7 +7,8 @@ The real headless simulator regression is intentionally separate from push and p
 - **both** (the default): run the single-A300 Nav2 end-to-end smoke and the two-A300 Open-RMF fleet smoke.
 - **nav2**: run only the single-A300 `NavigateToPose` regression.
 - **rmf-fleet**: run only the two-A300 Open-RMF task-dispatch and traffic-scheduling regression.
-- **fault-injection**: run a Nav2 blocked-aisle detour check, an observer-side stale-status check, and adapter-level stale-TF and unavailable-Nav2 task-intake/recovery checks.
+- **fault-injection**: run a Nav2 blocked-aisle detour check, an observer-side stale-status check, adapter-level stale-TF and unavailable-Nav2 task-intake/recovery checks, and a failed-Nav2-goal recovery check.
+- **nav2-goal-failure**: run only the failed-Nav2-goal recovery check.
 
 The workflow uses the ROS 2 Jazzy / Ubuntu 24.04 environment, installs the repository's ROS dependencies, builds and tests the workspace, validates the RMF assets, then runs the requested simulation test scripts. It uses software OpenGL rendering because GitHub-hosted runners do not promise a dedicated simulator GPU.
 
@@ -19,7 +20,11 @@ The blocked-aisle run alone enables a Nav2 simulation profile. Its XY goal toler
 
 The stale-status case first observes both simulated robots, then the smoke-test consumer deliberately discards subsequent `FleetState` entries for one robot. It passes only if the consumer detects that robot's receipt age exceeded 15 seconds before dispatching any task. This is a deterministic observer-side data-loss injection—not a DDS/network outage or an adapter watchdog test. The age uses the local monotonic receipt clock because `FleetState` has no per-robot source timestamp. The stale-TF case enables a test-only `/<robot>/test_force_stale_tf` Bool topic to force one adapter's freshness path stale while simulated TF transport continues. It verifies the stale robot's task-intake gate turns off, the other A300 remains available and completes a goal whose route is already known-free in its live map, then clears the injected state and checks that the prior task-intake policy and FleetState updates recover. The unavailable-Nav2 case uses a separate opt-in `/<robot>/test_force_nav2_unavailable` topic to make the adapter readiness check fail while the real Nav2 action server and DDS remain available. It checks that RMF dispatches the goal only to the healthy A300, then verifies task intake and FleetState updates recover. Neither case simulates DDS loss; the readiness injection also does not stop or restart Nav2, and neither is a safety function.
 
-All four fault cases run only when `fault-injection` is selected. The workflow requires each expected detection and recovery assertion to pass and includes the fault metadata and result JSON in the usual downloadable artifact.
+The failed-Nav2-goal case cancels a robot's active goal through the real Nav2 action server while it drives an RMF task. It passes only if RMF keeps the task open, a later goal succeeds, and the robot finishes at its goal without contact.
+
+All five fault cases run when `fault-injection` is selected. The workflow requires each expected detection and recovery assertion to pass and includes the fault metadata and result JSON in the usual downloadable artifact.
+
+As of 23 December 2026, all five cases have passed live, but the blocked-aisle and unavailable-Nav2 cases can fail on slow hosted runners. See [`PROJECT_STATUS.md`](PROJECT_STATUS.md) for recorded results.
 
 ## Results and artifacts
 

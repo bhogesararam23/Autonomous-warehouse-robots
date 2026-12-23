@@ -54,4 +54,4 @@ cd ..
 python3 -m unittest discover -v
 ```
 
-That command discovers the Python unit tests in `test_warehouse.py`. The continuous-integration workflow also smoke-tests the Python CLI with both scenario IDs.
+That command discovers every `test_*.py` file in the repository root. The continuous-integration workflow also smoke-tests the Python CLI with both scenario IDs.

@@ -10,6 +10,8 @@ The near-term focus is to keep hardening the simulation and fleet reliability ga
 
 ## What the repository contains today
 
+For verified results and known issues, see [`PROJECT_STATUS.md`](PROJECT_STATUS.md).
+
 The repository combines a Python warehouse-planning CLI and React/TypeScript visualization with a ROS 2 Jazzy workspace that runs two simulated Clearpath Husky A300 robots in Gazebo Harmonic. Each robot uses Nav2; an Open-RMF fleet adapter dispatches tasks and coordinates itineraries across the shared traffic schedule. The browser UI remains a visualization surface, not a robot-control path.
 
 Automated checks include the Python planner and fault-model tests, ROS package tests and workspace builds, Open-RMF asset validation, UI tests/lint/build, and manual headless simulations. The manual fault-injection suite covers a Nav2 blocked-aisle detour, observer-side stale `FleetState` detection, and adapter-level stale-TF and unavailable-Nav2 task-intake disable/recovery paths. Both adapter cases use opt-in test topics while the underlying TF transport or action server remains available; they are readiness-path regressions, not network-outage or physical-robot tests.
