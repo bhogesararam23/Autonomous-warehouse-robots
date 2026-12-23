@@ -66,6 +66,8 @@ public:
  * Plan a shortest, cost-aware path over an 8-connected grid using A*.
  * Diagonal moves are rejected when either adjacent cardinal cell is blocked,
  * preventing corner-cutting. The returned path includes both endpoints.
+ * The goal cell alone may be unknown when it is a one-cell-wide gap between
+ * known traversable cells; other unknown cells follow allow_unknown.
  * Throws PlanningError for malformed grids, invalid endpoints, or no path.
  */
 std::vector<GridCell> findPath(

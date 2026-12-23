@@ -161,6 +161,56 @@ void testUnknownSpacePolicyIsExplicit()
   require(path.size() == 3, "allow_unknown should permit a path through unknown cells");
 }
 
+bool isRejected(const CostGrid & grid, GridCell start, GridCell goal)
+{
+  try {
+    (void)findPath(grid, start, goal);
+  } catch (const PlanningError &) {
+    return true;
+  }
+  return false;
+}
+
+void testGoalInOneCellMapGapIsReachable()
+{
+  auto grid = makeGrid(7, 5);
+  at(grid, 5, 2) = 255;
+  const auto path = findPath(grid, {0, 2}, {5, 2});
+  require(path.back() == GridCell{5, 2}, "path should end at a goal in a one-cell map gap");
+
+  // Gaps between laser beams can also be long, but only one cell wide.
+  for (std::size_t x = 2; x < 7; ++x) {
+    at(grid, x, 2) = 255;
+  }
+  const auto slit_path = findPath(grid, {0, 2}, {5, 2});
+  require(slit_path.back() == GridCell{5, 2}, "path should end at a goal in a one-cell slit");
+  for (std::size_t i = 0; i + 1 < slit_path.size(); ++i) {
+    require(
+      at(grid, slit_path[i].x, slit_path[i].y) != 255,
+      "only the goal cell itself may be unknown");
+  }
+}
+
+void testGoalInUnmappedOrBlockedSpaceStaysRejected()
+{
+  auto edge = makeGrid(7, 5);
+  for (std::size_t y = 0; y < 5; ++y) {
+    at(edge, 5, y) = 255;
+    at(edge, 6, y) = 255;
+  }
+  require(isRejected(edge, {0, 2}, {5, 2}), "goal at the edge of unmapped space must fail");
+  require(isRejected(edge, {0, 2}, {6, 2}), "goal at the map border must fail");
+
+  auto beside_obstacle = makeGrid(7, 5);
+  at(beside_obstacle, 5, 2) = 255;
+  at(beside_obstacle, 6, 3) = 253;
+  require(isRejected(beside_obstacle, {0, 2}, {5, 2}), "gap touching an obstacle must fail");
+
+  auto occupied = makeGrid(7, 5);
+  at(occupied, 5, 2) = 254;
+  require(isRejected(occupied, {0, 2}, {5, 2}), "occupied goal must fail");
+}
+
 void testMalformedGridAndCancellationFailExplicitly()
 {
   CostGrid malformed{2, 2, {0, 0, 0}};
@@ -194,6 +244,8 @@ int main()
     {"start equals goal", testStartEqualsGoalIsOneCellPath},
     {"no diagonal corner-cutting", testDiagonalCornerCuttingIsForbidden},
     {"explicit unknown-space policy", testUnknownSpacePolicyIsExplicit},
+    {"goal in a one-cell map gap", testGoalInOneCellMapGapIsReachable},
+    {"goal in unmapped or blocked space", testGoalInUnmappedOrBlockedSpaceStaysRejected},
     {"validation and cancellation", testMalformedGridAndCancellationFailExplicitly}};
 
   try {
