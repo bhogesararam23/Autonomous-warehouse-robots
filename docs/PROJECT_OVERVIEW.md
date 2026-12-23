@@ -116,6 +116,8 @@ Each robot has its own SLAM map starting at its spawn pose, so robot 1's map is 
 
 **Availability gate.** The adapter stops a robot from accepting new tasks when its transform is stale (older than 1 s, dated in the future, or not advancing) or its Nav2 action server is unavailable. It restores the previous policy on recovery. The gate does not stop a robot that is already moving.
 
+**Failed navigation.** When Nav2 fails a goal, the adapter keeps the RMF task open and asks RMF to replan from the robot's real position, waiting longer after each consecutive failure.
+
 **Startup.** The launch file staggers its parts to limit CPU contention; the adapter starts 170 s in.
 
 Details: [`OPEN_RMF_A300_FLEET.md`](OPEN_RMF_A300_FLEET.md).
@@ -128,8 +130,9 @@ Details: [`OPEN_RMF_A300_FLEET.md`](OPEN_RMF_A300_FLEET.md).
 | Stale status | `HUSKY_RMF_FLEET_FAULT=stale-status ./scripts/test_husky_rmf_fleet.sh` | The test client drops one robot's status messages | The client notices after 15 s, before sending a task |
 | Stale transform | `HUSKY_RMF_FLEET_FAULT=stale-tf ./scripts/test_husky_rmf_fleet.sh` | A test topic makes one adapter treat its transform as stale | That robot stops taking tasks, the other completes one, then the first recovers |
 | Nav2 unavailable | `HUSKY_RMF_FLEET_FAULT=nav2-unavailable ./scripts/test_husky_rmf_fleet.sh` | A test topic makes one adapter treat Nav2 as unavailable | Same as above |
+| Nav2 goal failure | `HUSKY_RMF_FLEET_FAULT=nav2-goal-failure ./scripts/test_husky_rmf_fleet.sh` | The test client cancels the robot's real Nav2 goal mid-route | RMF keeps the task open, replans, and the robot finishes at its goal |
 
-The last three exercise detection and gating logic. They do not cut the network or stop a process.
+The stale-status, stale-transform, and Nav2-unavailable faults exercise detection and gating logic. They do not cut the network or stop a process.
 
 ## Tests
 

@@ -26,6 +26,14 @@ Each bridge publishes a transient-local Boolean on `/<robot>/rmf_task_intake_ava
 
 This is an availability guard, not a safety stop: changing RMF task intake does not itself cancel an already-running `NavigateToPose` action or prove that the robot stopped. A lost Nav2 process may independently terminate or disrupt that action. A stale transform may remain undetected for up to the freshness threshold plus one bridge tick, and RMF command/commission changes are software-level behavior only. The simulation and this guard are not safety-rated and must not be connected to a physical robot.
 
+## Failed navigation
+
+The bridge calls RMF's `execution.finished()` only when Nav2 reports success, because RMF treats that call as arrival and starts the next step. If Nav2 rejects, aborts, or cancels a goal, or the goal cannot be sent, the bridge keeps the RMF command open, logs the error to RMF, and requests a replan. RMF then plans again from the robot's last reported pose.
+
+The first replan is requested after 2 seconds. The wait doubles with each consecutive failure, up to 30 seconds, and resets once a goal succeeds. The request is sent only right after a fresh pose update, so it waits while the transform is stale or Nav2 is unavailable. A stop or new command from RMF drops it.
+
+Retries have no limit. A goal that can never be reached keeps its task open, with a logged error for each attempt, until an operator cancels the task.
+
 ## Goal accuracy and completion criteria
 
 Clearpath's shipped A300 Nav2 profile uses a `SimpleGoalChecker` with 0.25 m XY and 0.25 rad yaw tolerances. A previous smoke result reported 0.482 m XY error for `a300_00000` at `goal_west`, near its then-current 0.50 m acceptance limit. Inspection of that run's evidence showed a non-empty RMF task ID, and its Nav2 log did not report a successful goal for that robot; the smoke had mistaken a temporary idle-mode pose for completed navigation. That 0.482 m observation was therefore not a validated final-goal error.
@@ -66,6 +74,8 @@ The runner creates disposable A300 profiles and a contact-instrumented warehouse
 The adapter-level freshness fault can be tested locally with `HUSKY_RMF_FLEET_FAULT=stale-tf ./scripts/test_husky_rmf_fleet.sh`. Only this explicit regression mode enables the test-only `/<robot>/test_force_stale_tf` Bool topic. It verifies the stale robot's task-intake gate turns off, the other A300 remains available and completes a goal on its known-free route, and the original intake policy and FleetState updates return after recovery. The injected bridge state does not interrupt DDS TF transport.
 
 The Nav2-readiness gate can be tested with `HUSKY_RMF_FLEET_FAULT=nav2-unavailable ./scripts/test_husky_rmf_fleet.sh`. That opt-in mode enables a test-only `/<robot>/test_force_nav2_unavailable` Bool topic, verifies the robot is excluded from new RMF work while the healthy A300 completes a known-free goal, then checks that intake and FleetState updates resume. It overrides the adapter's readiness decision while the real action server and DDS remain available; it does not stop/restart Nav2 or simulate an action-server process or network failure.
+
+Recovery from a failed goal can be tested with `HUSKY_RMF_FLEET_FAULT=nav2-goal-failure ./scripts/test_husky_rmf_fleet.sh`. While one A300 drives to `goal_east`, the smoke client cancels its goal through the real Nav2 action server, without telling the adapter or RMF. The test passes only if RMF keeps the task open, a later Nav2 goal succeeds, and the robot finishes within the usual goal tolerances without contact. It uses no test hook in the adapter.
 
 The same two-robot regression can be selected in the [manual live-simulation GitHub Actions workflow](LIVE_SIMULATION_CI.md). It runs on demand rather than on every push and uploads the fleet result JSON, logs, and hosted-runner diagnostics for review.
 
