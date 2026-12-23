@@ -9,6 +9,7 @@ profile_source="$repo_root/ros2_ws/src/warehouse_astar_planner/config/robot.yaml
 helper="$repo_root/scripts/prepare_husky_nav2_smoke.py"
 headless_launch="$repo_root/scripts/husky_nav2_headless.launch.py"
 smoke_client="$repo_root/scripts/husky_nav2_e2e_smoke.py"
+source "$repo_root/scripts/a300_controller_startup.sh"
 run_root="${HUSKY_SMOKE_RUN_ROOT:-${TMPDIR:-/tmp}}"
 run_dir="$(mktemp -d "$run_root/husky-nav2-e2e.XXXXXX")"
 setup_dir="$run_dir/clearpath"
@@ -171,6 +172,7 @@ wait_for_publisher() {
 }
 
 wait_for_publisher /a300_00000/sensors/lidar2d_0/scan 150
+ensure_controllers_active a300_00000 "$sim_pid"
 
 setsid ros2 launch clearpath_nav2_demos slam.launch.py \
   setup_path:="$setup_dir" use_sim_time:=true \

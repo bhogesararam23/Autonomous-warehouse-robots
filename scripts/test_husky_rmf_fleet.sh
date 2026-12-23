@@ -10,6 +10,7 @@ profile_generator="$repo_root/scripts/prepare_a300_fleet_profiles.py"
 instrumenter="$repo_root/scripts/prepare_husky_nav2_smoke.py"
 smoke_client="$repo_root/scripts/rmf_a300_fleet_smoke.py"
 launch_name="warehouse_rmf_fleet a300_fleet.launch.py"
+source "$repo_root/scripts/a300_controller_startup.sh"
 run_root="${HUSKY_RMF_FLEET_RUN_ROOT:-${TMPDIR:-/tmp}}"
 run_dir="$(mktemp -d "$run_root/husky-rmf-fleet.XXXXXX")"
 profiles_root="$run_dir/profiles"
@@ -261,6 +262,8 @@ PY
 
 wait_for_publisher /a300_00000/sensors/lidar2d_0/scan 180
 wait_for_publisher /a300_00001/sensors/lidar2d_0/scan 180
+ensure_controllers_active a300_00000 "$launch_pid"
+ensure_controllers_active a300_00001 "$launch_pid"
 ensure_slam_active a300_00000
 ensure_slam_active a300_00001
 wait_for_publisher /a300_00000/map 180
