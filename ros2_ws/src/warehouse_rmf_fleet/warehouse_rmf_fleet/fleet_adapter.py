@@ -32,6 +32,7 @@ from std_msgs.msg import Bool
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from .coordinate_transform import local_to_rmf, rmf_to_local
+from .navigation_retry import NavigationRetryBackoff
 from .robot_availability import (
     DEFAULT_TRANSFORM_MAX_AGE_SECONDS,
     RMFRobotAvailabilityGate,
@@ -98,6 +99,7 @@ class RobotNav2Bridge(Node):
         self._execution = None
         self._goal_handle = None
         self._generation = 0
+        self._navigation_retry = NavigationRetryBackoff()
         self._lock = threading.RLock()
         self._last_tf_warning = 0.0
         self._last_action_warning = 0.0
@@ -282,6 +284,13 @@ class RobotNav2Bridge(Node):
                             )
                     except Exception as error:
                         self._log_commission_error("restore", error)
+            # RMF plans from the last reported pose, so ask only after an update.
+            if self._navigation_retry.take_due(time.monotonic()):
+                self.get_logger().warning(
+                    f"Requesting an RMF replan for {self.robot_name} after a "
+                    "failed navigation command"
+                )
+                self._update_handle.more().replan()
 
     def _mark_robot_unavailable(self, reason: str) -> None:
         with self._lock:
@@ -339,19 +348,28 @@ class RobotNav2Bridge(Node):
 
     def navigate(self, destination: Any, execution: Any) -> None:
         """Convert the next RMF waypoint into a local Nav2 goal."""
+        with self._lock:
+            previous_goal = self._goal_handle
+            self._generation += 1
+            generation = self._generation
+            self._execution = execution
+            self._goal_handle = None
+            self._navigation_retry.clear()
+        if previous_goal is not None:
+            previous_goal.cancel_goal_async()
+
         if str(destination.map) != self.map_name:
-            self.get_logger().error(
+            self._fail(
+                generation,
                 f"Refusing destination on unknown RMF map {destination.map!r}; "
-                f"expected {self.map_name!r}"
+                f"expected {self.map_name!r}",
             )
-            execution.finished()
             return
         if not self._nav2_action_server_ready():
             self._mark_robot_unavailable(
                 "Nav2 NavigateToPose action server is unavailable"
             )
-            self.get_logger().error("Nav2 NavigateToPose server is not ready")
-            execution.finished()
+            self._fail(generation, "Nav2 NavigateToPose server is not ready")
             return
 
         rmf_position = tuple(float(v) for v in destination.position)
@@ -364,15 +382,6 @@ class RobotNav2Bridge(Node):
         goal.pose.pose.orientation.z = math.sin(local_position[2] / 2.0)
         goal.pose.pose.orientation.w = math.cos(local_position[2] / 2.0)
 
-        with self._lock:
-            previous_goal = self._goal_handle
-            self._generation += 1
-            generation = self._generation
-            self._execution = execution
-            self._goal_handle = None
-        if previous_goal is not None:
-            previous_goal.cancel_goal_async()
-
         self.get_logger().info(
             f"RMF command: {tuple(round(v, 3) for v in rmf_position)} on "
             f"{destination.map} -> Nav2 local pose "
@@ -383,15 +392,13 @@ class RobotNav2Bridge(Node):
             future = self._action_client.send_goal_async(goal)
             future.add_done_callback(lambda result: self._on_goal_response(generation, result))
         except Exception as error:  # command submission is an integration boundary
-            self.get_logger().error(f"Could not submit Nav2 goal: {error}")
-            self._finish(generation)
+            self._fail(generation, f"Could not submit Nav2 goal: {error}")
 
     def _on_goal_response(self, generation: int, future: Any) -> None:
         try:
             goal_handle = future.result()
         except Exception as error:
-            self.get_logger().error(f"Nav2 goal request failed: {error}")
-            self._finish(generation)
+            self._fail(generation, f"Nav2 goal request failed: {error}")
             return
         with self._lock:
             if generation != self._generation:
@@ -399,9 +406,7 @@ class RobotNav2Bridge(Node):
                     goal_handle.cancel_goal_async()
                 return
             if not goal_handle.accepted:
-                self.get_logger().error("Nav2 rejected the RMF waypoint goal")
-                self._goal_handle = None
-                self._finish_locked(generation)
+                self._fail(generation, "Nav2 rejected the RMF waypoint goal")
                 return
             self._goal_handle = goal_handle
         result_future = goal_handle.get_result_async()
@@ -409,28 +414,43 @@ class RobotNav2Bridge(Node):
 
     def _on_goal_result(self, generation: int, future: Any) -> None:
         try:
-            wrapped = future.result()
-            status = int(wrapped.status)
-            if status == GoalStatus.STATUS_SUCCEEDED:
-                self.get_logger().info("Nav2 waypoint completed successfully")
-            else:
-                self.get_logger().error(f"Nav2 waypoint ended with action status {status}")
+            status = int(future.result().status)
         except Exception as error:
-            self.get_logger().error(f"Nav2 action result failed: {error}")
-        self._finish(generation)
-
-    def _finish_locked(self, generation: int) -> None:
-        if generation != self._generation:
+            self._fail(generation, f"Nav2 action result failed: {error}")
             return
-        execution = self._execution
-        self._execution = None
-        self._goal_handle = None
-        if execution is not None:
-            execution.finished()
+        if status == GoalStatus.STATUS_SUCCEEDED:
+            self._succeed(generation)
+        else:
+            self._fail(generation, f"Nav2 waypoint ended with action status {status}")
 
-    def _finish(self, generation: int) -> None:
+    def _succeed(self, generation: int) -> None:
         with self._lock:
-            self._finish_locked(generation)
+            if generation != self._generation:
+                return
+            self.get_logger().info("Nav2 waypoint completed successfully")
+            execution = self._execution
+            self._execution = None
+            self._goal_handle = None
+            self._navigation_retry.reset()
+            if execution is not None:
+                execution.finished()
+
+    def _fail(self, generation: int, reason: str) -> None:
+        """Keep the RMF command open and schedule a replan.
+
+        RMF treats finished() as success and moves on to the next step, so it
+        must not be called here. The execution stays set until RMF stops or
+        replaces it; either one also drops the pending replan.
+        """
+        with self._lock:
+            if generation != self._generation:
+                return
+            self._goal_handle = None
+            delay = self._navigation_retry.schedule(time.monotonic())
+            message = f"{reason}; requesting an RMF replan in {delay:.0f} s"
+            self.get_logger().error(message)
+            if self._update_handle is not None:
+                self._update_handle.more().log_error(message)
 
     def stop(self, activity: Any) -> None:
         """Cancel the matching Nav2 goal when RMF stops or replans an activity."""
@@ -443,6 +463,7 @@ class RobotNav2Bridge(Node):
             goal_handle = self._goal_handle
             self._goal_handle = None
             self._execution = None
+            self._navigation_retry.clear()
         if goal_handle is not None:
             goal_handle.cancel_goal_async()
         self.get_logger().info("Canceled the active Nav2 goal at RMF's request")
