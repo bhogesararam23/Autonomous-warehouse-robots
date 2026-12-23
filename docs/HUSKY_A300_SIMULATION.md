@@ -2,7 +2,7 @@
 
 ## What this adds
 
-This project now includes a ROS 2 Nav2 global-planner plugin that runs A* over a snapshot of Nav2's 2D costmap. The planner uses 8-connected moves, prevents diagonal corner-cutting, treats lethal and inscribed-obstacle cells as blocked, and applies a tunable cost penalty so inflated cells are less attractive than clear space. Unknown cells are blocked by default; that policy is configurable. Search cancellation and a bounded expansion count are supported.
+This project now includes a ROS 2 Nav2 global-planner plugin that runs A* over a snapshot of Nav2's 2D costmap. The planner uses 8-connected moves, prevents diagonal corner-cutting, treats lethal and inscribed-obstacle cells as blocked, and applies a tunable cost penalty so inflated cells are less attractive than clear space. Unknown cells are blocked by default; that policy is configurable. The one exception is a goal cell that is a one-cell-wide gap between known free cells: SLAM leaves such gaps when it redraws its map, so the planner accepts them. Goals in unmapped space, at its edge, or touching an obstacle are still rejected. Search cancellation and a bounded expansion count are supported.
 
 The plugin is an integration layer around a dependency-free C++ core, so the search algorithm and its tests can run without ROS. The original Python and TypeScript time-aware demonstrations remain intact. The C++ Nav2 plugin is a spatial planner over the current costmap; it does not use the old time-indexed route reservations or predict moving people and vehicles.
 

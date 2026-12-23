@@ -20,18 +20,19 @@
 | 8 Nov | Blocked-aisle, stale-status, and stale-transform faults; task-intake gate |
 | 10 Nov | Nav2-readiness gate, versioned scenario contract, structured failures, seeded episodes |
 | 16 Nov | Generated-world tests against BFS, and planner benchmarks |
-| 23 Dec | Failed navigation triggers an RMF replan; live test for it; SLAM startup recovery in the fleet test runner |
+| 23 Dec | Failed navigation triggers an RMF replan; live test for it; SLAM startup recovery in the fleet test runner (PR #2) |
+| 23 Dec | Blocked-aisle reliability: controller odometry, startup recovery, stuck-command limits, and goals in one-cell map gaps (PR #3) |
 
 ## What has been verified
 
 ### Local checks and CI
 
-The grid simulation was checked on 22 December and has not changed since. Run locally on Python 3.13 and Node.js 22.24. ROS 2 and Gazebo were not available, so nothing in the ROS half was re-run.
+The Python unit tests and C++ planner core were last run on 23 December. The other checks were run on 22 December, and the grid simulation has not changed since. All ran locally on Python 3.13 and Node.js 22.24.
 
 | Check | Result |
 | --- | --- |
-| Python unit tests | 60 passed |
-| C++ planner core | 8 passed |
+| Python unit tests | 77 passed |
+| C++ planner core | 10 passed |
 | TypeScript tests, ESLint, production build | Passed |
 | Planner parity fixtures | 6 of 6 |
 | Generated worlds against BFS | 128 of 128 in both languages |

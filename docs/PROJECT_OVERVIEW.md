@@ -92,7 +92,7 @@ flowchart TB
 4. Pick a goal 1.25–3.0 m away whose surroundings and approach are known to be free in the live SLAM map.
 5. Send `NavigateToPose`, then check the action result, final pose, and contacts.
 
-**The C++ planner** works in space only, without time. It moves in eight directions, refuses to cut corners, treats inscribed and lethal cells as blocked, and blocks unknown cells by default. Costmap cost makes a step more expensive, so paths prefer open space. It copies the costmap under a lock and searches the copy. `grid_astar.cpp` has no ROS dependency; `astar_planner.cpp` wraps it for Nav2. Clearpath's MPPI controller does the driving.
+**The C++ planner** works in space only, without time. It moves in eight directions, refuses to cut corners, treats inscribed and lethal cells as blocked, and blocks unknown cells by default. The one exception is a goal cell that is a one-cell-wide gap between known free cells: SLAM leaves such gaps when it redraws its map, so the planner accepts them. Goals in unmapped space, at its edge, or touching an obstacle are still rejected. Costmap cost makes a step more expensive, so paths prefer open space. It copies the costmap under a lock and searches the copy. `grid_astar.cpp` has no ROS dependency; `astar_planner.cpp` wraps it for Nav2. Clearpath's MPPI controller does the driving.
 
 Details: [`HUSKY_A300_SIMULATION.md`](HUSKY_A300_SIMULATION.md).
 
