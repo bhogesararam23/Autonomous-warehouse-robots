@@ -114,7 +114,7 @@ a300_00000 ───── goal_west ─────── goal_east ───�
 
 Each robot has its own SLAM map starting at its spawn pose, so robot 1's map is rotated by π relative to the facility. `coordinate_transform.py` handles the conversion.
 
-**Availability gate.** The adapter stops a robot from accepting new tasks when its transform is stale (older than 1 s, dated in the future, or not advancing) or its Nav2 action server is unavailable. It restores the previous policy on recovery. The gate does not stop a robot that is already moving.
+**Availability gate.** The adapter stops a robot from accepting new tasks when its transform is stale (older than 1 s, more than 0.1 s in the future, or not advancing) or its Nav2 action server is unavailable. It restores the previous policy on recovery. The gate does not stop a robot that is already moving.
 
 **Failed navigation.** When Nav2 fails a goal, the adapter keeps the RMF task open and asks RMF to replan from the robot's real position, waiting longer after each consecutive failure.
 
