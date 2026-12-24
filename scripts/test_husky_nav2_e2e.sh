@@ -186,6 +186,7 @@ setsid ros2 launch warehouse_astar_planner nav2.launch.py \
   "${smoke_nav2_launch_args[@]}" \
   >"$run_dir/nav2.log" 2>&1 &
 nav2_pid=$!
+ensure_nav2_active a300_00000 "$nav2_pid"
 
 set +e
 python3 "$smoke_client" \
