@@ -32,7 +32,7 @@ The Python unit tests were last run on 24 December, and the C++ planner core on 
 
 | Check | Result |
 | --- | --- |
-| Python unit tests | 83 passed |
+| Python unit tests | 84 passed |
 | C++ planner core | 10 passed |
 | TypeScript tests, ESLint, production build | Passed |
 | Planner parity fixtures | 6 of 6 |
@@ -110,11 +110,9 @@ Ordered by how much they matter for further work.
 
 ### Fleet and Nav2
 
-1. **Slow runners can still fail the live tests.** Two causes are known:
-   - A lost startup reply leaves Nav2 inactive. In run [51445746019](https://github.com/bhogesararam23/autonomous-warehouse-robots/actions/runs/51445746019), the reply to the `controller_server` configure request was lost. The Nav2 lifecycle manager waited for it until the test ended, so that robot never registered with RMF. The test runners recover from this for SLAM and the wheel controllers, but not for Nav2.
-   - Simulated waits have real-time limits. RMF waits 2 simulated seconds for bids, and the test allows 90 real seconds for that. The slowest recent GitHub run took 43 s. Local runs limited to two and three CPU cores ran at about 1.5% and 3% of real speed. The first timed out waiting for the assignment, and the second timed out during the drive.
+1. **Very slow runners can still run out of time.** RMF waits 2 simulated seconds for bids, and the test allows 90 real seconds for that. The slowest recent GitHub run took 43 s. Local runs limited to two and three CPU cores ran at about 1.5% and 3% of real speed. The first timed out waiting for the assignment, and the second timed out during the drive.
 
-   Before PR #4, slow runners also took healthy robots out of service, because a pose had to advance every real second. The four runs on `1f31bc6` logged 56 such dropouts. The four on `b7228ba` logged none, including one as slow as the earlier runs.
+   PR #4 fixed two other causes of slow-runner failures. Healthy robots were taken out of service because a pose had to advance every real second: the four runs on `1f31bc6` logged 56 such dropouts, and the four on `b7228ba` logged none, including one as slow as the earlier runs. A lost startup reply could also leave Nav2 inactive, as in run [51445746019](https://github.com/bhogesararam23/autonomous-warehouse-robots/actions/runs/51445746019); the test runners now finish a startup that gets stuck this way.
 2. **The fleet simulation gives its controllers no odometry.** `prepare_a300_fleet_profiles.py` turns off the filter that publishes `platform/odom/filtered`, so MPPI reads zero speed and both robots crawl. PR #3 fixed this for the single robot only.
 3. **Failed navigation retries without limit.** A goal that can never be reached keeps its RMF task open, retrying every 30 s, until an operator cancels it. The live test covers one goal that fails once. Separately, `execute_action` still reports unsupported RMF actions as finished; no such actions are configured today.
 4. **The fleet scenario is easy.** Each robot drives 1 m to the nearest goal, and they never need to pass each other. One mutex covers the whole graph, and the recorded run had no RMF negotiation. Conflict resolution and deadlock are untested.
@@ -134,10 +132,9 @@ Ordered by how much they matter for further work.
 
 ## Suggested next steps
 
-1. Recover a lost Nav2 startup reply in the live test runners (item 1).
-2. Give the fleet's controllers odometry (item 2).
-3. Decide when a task whose goal keeps failing should be given up (item 3).
-4. Add a scenario where traffic forces a wait or detour (item 6), and align tie-breaking (item 7).
+1. Give the fleet's controllers odometry (item 2).
+2. Decide when a task whose goal keeps failing should be given up (item 3).
+3. Add a scenario where traffic forces a wait or detour (item 6), and align tie-breaking (item 7).
 5. Choose the next capability. The main options are harder fleet scenarios, with crossing goals and contested aisles, or multi-robot planning in the grid simulator.
 
 The longer-term plan is in the [roadmap](INDUSTRY_ARCHITECTURE_ROADMAP.md). Its open questions still need answers, especially which warehouse tasks to represent and what fleet size to target.

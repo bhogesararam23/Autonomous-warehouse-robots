@@ -49,17 +49,19 @@ def ensure_active(
         if states is not None:
             if all(state == "active" for state in states):
                 return "active"
-            if states != last_states:
+            changed = states != last_states
+            if changed or not STABLE_STATES.issuperset(states):
                 last_states = states
                 unchanged_since = clock()
-            if not STABLE_STATES.issuperset(states):
-                unchanged_since = clock()
-            elif recovering or clock() - unchanged_since >= SETTLE_SECONDS:
+            # A request that changed nothing was refused; wait before repeating it.
+            due = (recovering and changed) or clock() - unchanged_since >= SETTLE_SECONDS
+            if due and STABLE_STATES.issuperset(states):
                 recovering = True
                 if "unconfigured" in states:
                     change_state(states.index("unconfigured"), "configure")
                 else:
                     change_state(states.index("inactive"), "activate")
+                unchanged_since = clock()
         if not launch_alive():
             return "stopped"
     return "timeout"

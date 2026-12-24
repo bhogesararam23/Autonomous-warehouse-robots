@@ -168,6 +168,12 @@ class NodeStartupTest(unittest.TestCase):
             [(1, "configure"), (2, "configure"), (0, "activate"), (1, "activate"), (2, "activate")],
         )
 
+    def test_refused_request_is_not_repeated_on_every_check(self):
+        nodes = FakeNodes([["inactive", "unconfigured"]], responds=False)
+        self.assertEqual(nodes.run(limit=60.0), "timeout")
+        self.assertGreater(len(nodes.changes), 1)
+        self.assertLessEqual(len(nodes.changes), 6)
+
     def test_slow_group_that_keeps_progressing_is_left_alone(self):
         steps = [["unconfigured", "unconfigured"], ["inactive", "unconfigured"],
                  ["inactive", "inactive"], ["active", "inactive"]]
