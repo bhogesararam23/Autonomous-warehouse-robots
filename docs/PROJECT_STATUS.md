@@ -28,11 +28,11 @@
 
 ### Local checks and CI
 
-The Python unit tests and C++ planner core were last run on 23 December. The other checks were run on 22 December, and the grid simulation has not changed since. All ran locally on Python 3.13 and Node.js 22.24.
+The Python unit tests were last run on 24 December, and the C++ planner core on 23 December. The other checks were run on 22 December, and the grid simulation has not changed since. All ran locally on Python 3.13 and Node.js 22.24.
 
 | Check | Result |
 | --- | --- |
-| Python unit tests | 77 passed |
+| Python unit tests | 83 passed |
 | C++ planner core | 10 passed |
 | TypeScript tests, ESLint, production build | Passed |
 | Planner parity fixtures | 6 of 6 |

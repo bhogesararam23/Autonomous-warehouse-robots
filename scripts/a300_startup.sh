@@ -45,10 +45,20 @@ ensure_controllers_active() {
   return 1
 }
 
+# Usage: activate_nodes <launch process ID> <default limit in seconds> <node|manager> <name>
+activate_nodes() {
+  local limit_seconds="${A300_STARTUP_LIMIT_S:-$2}"
+  timeout -k 5s "$((limit_seconds + 60))s" \
+    python3 "$(dirname "${BASH_SOURCE[0]}")/activate_nodes.py" \
+    "$1" "$limit_seconds" "$3" "$4"
+}
+
 # Usage: ensure_slam_active <robot namespace> <launch process ID>
 ensure_slam_active() {
-  local limit_seconds="${A300_STARTUP_LIMIT_S:-180}"
-  timeout -k 5s "$((limit_seconds + 60))s" \
-    python3 "$(dirname "${BASH_SOURCE[0]}")/activate_slam.py" \
-    "/$1/slam_toolbox" "$2" "$limit_seconds"
+  activate_nodes "$2" 180 node "/$1/slam_toolbox"
+}
+
+# Usage: ensure_nav2_active <robot namespace> <launch process ID>
+ensure_nav2_active() {
+  activate_nodes "$2" 300 manager "/$1/lifecycle_manager_navigation"
 }

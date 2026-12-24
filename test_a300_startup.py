@@ -13,7 +13,7 @@ from pathlib import Path
 HELPER = Path(__file__).resolve().parent / "scripts" / "a300_startup.sh"
 sys.path.insert(0, str(HELPER.parent))
 
-from activate_slam import ensure_active  # noqa: E402
+from activate_nodes import ensure_active  # noqa: E402
 
 # States live in one file per controller. The spawner makes its controllers
 # active unless SPAWNER_BROKEN is set, and records how it was called.
@@ -99,64 +99,96 @@ class ControllerStartupTest(StartupHelperCase):
         self.assertIn("Timed out", result.stderr)
 
 
-class FakeSlam:
-    """Stand-in SLAM node on a clock that advances one second per check."""
+class FakeNodes:
+    """Stand-in lifecycle nodes on a clock that advances one second per check.
 
-    def __init__(self, replies, activates=True):
+    Each reply lists the state of every node, or is None when one did not answer.
+    """
+
+    def __init__(self, replies, responds=True):
         self.replies = list(replies)
-        self.activates = activates
-        self.activations = 0
+        self.responds = responds
+        self.changes = []
         self.now = 0.0
 
-    def get_state(self):
+    def get_states(self):
         self.now += 1.0
         return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
 
-    def activate(self):
-        self.activations += 1
-        if self.activates:
-            self.replies = ["active"]
+    def change_state(self, index, transition):
+        self.changes.append((index, transition))
+        if self.responds:
+            states = list(self.replies[-1])
+            states[index] = {"configure": "inactive", "activate": "active"}[transition]
+            self.replies = [states]
 
     def run(self, limit=180.0, alive=lambda: True):
         return ensure_active(
-            self.get_state, self.activate, alive, limit, clock=lambda: self.now
+            self.get_states, self.change_state, alive, limit, clock=lambda: self.now
         )
 
 
-class SlamStartupTest(unittest.TestCase):
-    def test_active_slam_is_left_alone(self):
-        slam = FakeSlam(["active"])
-        self.assertEqual(slam.run(), "active")
-        self.assertEqual(slam.activations, 0)
+class NodeStartupTest(unittest.TestCase):
+    def test_active_node_is_left_alone(self):
+        nodes = FakeNodes([["active"]])
+        self.assertEqual(nodes.run(), "active")
+        self.assertEqual(nodes.changes, [])
 
-    def test_slam_gets_time_to_finish_its_own_startup(self):
-        slam = FakeSlam([None, "unconfigured", "inactive", "inactive", "active"])
-        self.assertEqual(slam.run(), "active")
-        self.assertEqual(slam.activations, 0)
+    def test_node_gets_time_to_finish_its_own_startup(self):
+        nodes = FakeNodes([None, ["unconfigured"], ["inactive"], ["inactive"], ["active"]])
+        self.assertEqual(nodes.run(), "active")
+        self.assertEqual(nodes.changes, [])
 
-    def test_slam_stuck_inactive_is_activated(self):
-        slam = FakeSlam(["inactive"])
-        self.assertEqual(slam.run(), "active")
-        self.assertEqual(slam.activations, 1)
+    def test_node_stuck_inactive_is_activated(self):
+        nodes = FakeNodes([["inactive"]])
+        self.assertEqual(nodes.run(), "active")
+        self.assertEqual(nodes.changes, [(0, "activate")])
 
-    def test_lost_replies_do_not_hide_a_stuck_slam(self):
-        slam = FakeSlam(["inactive"] + [None, None, None, "inactive"] * 10)
-        self.assertEqual(slam.run(), "active")
-        self.assertEqual(slam.activations, 1)
+    def test_lost_replies_do_not_hide_a_stuck_node(self):
+        nodes = FakeNodes([["inactive"]] + [None, None, None, ["inactive"]] * 10)
+        self.assertEqual(nodes.run(), "active")
+        self.assertEqual(nodes.changes, [(0, "activate")])
 
-    def test_slam_that_never_activates_fails_the_run(self):
-        slam = FakeSlam(["inactive"], activates=False)
-        self.assertEqual(slam.run(limit=60.0), "timeout")
-        self.assertGreater(slam.activations, 1)
+    def test_node_that_never_activates_fails_the_run(self):
+        nodes = FakeNodes([["inactive"]], responds=False)
+        self.assertEqual(nodes.run(limit=60.0), "timeout")
+        self.assertGreater(len(nodes.changes), 1)
 
     def test_stopped_launch_fails_at_once(self):
-        slam = FakeSlam([None])
-        self.assertEqual(slam.run(alive=lambda: False), "stopped")
-        self.assertLess(slam.now, 3)
+        nodes = FakeNodes([None])
+        self.assertEqual(nodes.run(alive=lambda: False), "stopped")
+        self.assertLess(nodes.now, 3)
 
-    def test_both_runners_recover_slam(self):
+    def test_lost_configure_reply_finishes_the_whole_group_in_order(self):
+        # Seen live: Nav2 waited forever after its first node was configured.
+        nodes = FakeNodes([["inactive", "unconfigured", "unconfigured"]])
+        self.assertEqual(nodes.run(limit=30.0), "active")
+        self.assertEqual(
+            nodes.changes,
+            [(1, "configure"), (2, "configure"), (0, "activate"), (1, "activate"), (2, "activate")],
+        )
+
+    def test_slow_group_that_keeps_progressing_is_left_alone(self):
+        steps = [["unconfigured", "unconfigured"], ["inactive", "unconfigured"],
+                 ["inactive", "inactive"], ["active", "inactive"]]
+        nodes = FakeNodes([step for step in steps for _ in range(8)] + [["active", "active"]])
+        self.assertEqual(nodes.run(), "active")
+        self.assertEqual(nodes.changes, [])
+
+    def test_long_transition_is_not_interrupted(self):
+        # A busy node does not answer, or reports the transition it is in.
+        nodes = FakeNodes(
+            [["inactive"]] + [None] * 30 + [["activating"]] * 30 + [["active"]]
+        )
+        self.assertEqual(nodes.run(), "active")
+        self.assertEqual(nodes.changes, [])
+
+    def test_both_runners_recover_slam_and_nav2(self):
         for name in ("test_husky_nav2_e2e.sh", "test_husky_rmf_fleet.sh"):
-            self.assertIn("ensure_slam_active a300_00000", (HELPER.parent / name).read_text())
+            text = (HELPER.parent / name).read_text()
+            self.assertIn("ensure_slam_active a300_00000", text)
+            self.assertIn("ensure_nav2_active a300_00000", text)
+        self.assertIn("ensure_nav2_active a300_00001", text)
 
 
 class StuckCommandTest(StartupHelperCase):

@@ -238,6 +238,8 @@ ensure_slam_active a300_00001 "$launch_pid"
 wait_for_publisher /a300_00000/map 180
 wait_for_publisher /a300_00001/map 180
 wait_for_publisher /rmf_traffic/participants 90
+ensure_nav2_active a300_00000 "$launch_pid"
+ensure_nav2_active a300_00001 "$launch_pid"
 wait_for_publisher /fleet_states 180
 for robot in a300_00000 a300_00001; do
   verify_nav2_parameter "$robot" general_goal_checker.xy_goal_tolerance "$nav2_xy_goal_tolerance"
